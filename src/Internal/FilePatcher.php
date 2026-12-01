@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Inilim\V4A\Internal;
 
+use Inilim\Tool\File;
+use Inilim\Tool\FS;
 use Inilim\V4A\ApplyMode;
 use Inilim\V4A\Parser;
 use Inilim\V4A\Types\FileApplyResult;
@@ -17,9 +19,7 @@ final class FilePatcher
 {
     private const MOVE_TO_PREFIX = '*** Move to:';
 
-    private function __construct()
-    {
-    }
+    private function __construct() {}
 
     public static function apply(
         string $path,
@@ -28,7 +28,7 @@ final class FilePatcher
         ?string $targetPath
     ): FileApplyResult {
         if (ApplyMode::CREATE === $mode) {
-            if (\file_exists($path)) {
+            if (FS::exists($path)) {
                 throw new \RuntimeException(\sprintf('file already exists: %s', $path));
             }
 
@@ -38,13 +38,13 @@ final class FilePatcher
             return new FileApplyResult($result, $path, $path, true, false);
         }
 
-        if (!\is_file($path)) {
+        if (!FS::isFile($path)) {
             throw new \RuntimeException(\sprintf('file does not exist: %s', $path));
         }
 
-        $sourceText = \file_get_contents($path);
+        $sourceText = File::get($path)['result'];
 
-        if (false === $sourceText) {
+        if (null === $sourceText) {
             throw new \RuntimeException(\sprintf('unable to read file: %s', $path));
         }
 
@@ -53,7 +53,7 @@ final class FilePatcher
         if (ApplyMode::DELETE === $mode) {
             $result = V4A::apply($sourceText, $diffText, ApplyMode::DELETE);
 
-            if (!\unlink($path)) {
+            if (!FS::unlink($path)) {
                 throw new \RuntimeException(\sprintf('unable to delete file: %s', $path));
             }
 
@@ -79,7 +79,7 @@ final class FilePatcher
                 return new FileApplyResult($result, $path, $path, $written, false);
             }
 
-            if (\file_exists($resolvedTarget)) {
+            if (FS::exists($resolvedTarget)) {
                 throw new \RuntimeException(
                     \sprintf('target file already exists: %s', $resolvedTarget)
                 );
@@ -87,9 +87,9 @@ final class FilePatcher
 
             self::writeAtomically($resolvedTarget, $result->text, $fileMode);
 
-            if (!\unlink($path)) {
-                if (\is_file($resolvedTarget)) {
-                    \unlink($resolvedTarget);
+            if (!FS::unlink($path)) {
+                if (FS::isFile($resolvedTarget)) {
+                    FS::unlink($resolvedTarget);
                 }
 
                 throw new \RuntimeException(
@@ -108,9 +108,9 @@ final class FilePatcher
 
     private static function detectFileMode(string $path): ?int
     {
-        $permissions = \fileperms($path);
+        $permissions = FS::filePerms($path);
 
-        if (false === $permissions) {
+        if (null === $permissions) {
             return null;
         }
 
@@ -144,7 +144,7 @@ final class FilePatcher
     {
         $directory = \dirname($path);
 
-        if (!\is_dir($directory)) {
+        if (!FS::isDir($directory)) {
             throw new \RuntimeException(
                 \sprintf('directory does not exist: %s', $directory)
             );
@@ -220,8 +220,8 @@ final class FilePatcher
                 );
             }
         } catch (\Throwable $exception) {
-            if (\is_file($temporaryPath)) {
-                \unlink($temporaryPath);
+            if (FS::isFile($temporaryPath)) {
+                FS::unlink($temporaryPath);
             }
 
             throw $exception;

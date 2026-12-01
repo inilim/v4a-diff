@@ -514,21 +514,6 @@ try {
 
 ---
 
-## Разработка
-
-~~~bash
-composer install
-composer tests
-composer stan
-~~~
-
-Скрипты Composer:
-
-- `composer tests` — запуск PHPUnit.
-- `composer stan` — запуск PHPStan.
-
----
-
 ## Лицензия
 
 Проект распространяется под лицензией [MIT](https://opensource.org/licenses/MIT).
