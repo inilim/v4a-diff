@@ -511,7 +511,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
     {
         $this->assertThrows(
             \TypeError::class,
-            static fn() => V4A::apply('123', "@@\n-x\n+y")
+            static fn() => V4A::apply(123, "@@\n-x\n+y")
         );
     }
 

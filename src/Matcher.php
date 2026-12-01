@@ -59,8 +59,17 @@ final class Matcher
         bool $isEndOfFile
     ): ContextMatch {
         if ($isEndOfFile) {
-            $eofStart = \max(0, \count($sourceLines) - \count($contextLines));
-            $eofMatch = self::findContextCore($sourceLines, $contextLines, $eofStart);
+            $eofSourceLines = $sourceLines;
+
+            if (
+                [] !== $eofSourceLines
+                && '' === $eofSourceLines[\count($eofSourceLines) - 1]
+            ) {
+                \array_pop($eofSourceLines);
+            }
+
+            $eofStart = \max(0, \count($eofSourceLines) - \count($contextLines));
+            $eofMatch = self::findContextCore($eofSourceLines, $contextLines, $eofStart);
 
             if (-1 !== $eofMatch->matchedIndex) {
                 return $eofMatch;
