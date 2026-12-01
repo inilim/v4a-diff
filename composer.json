@@ -1,0 +1,36 @@
+{
+    "name": "inilim/v4a-diff",
+    "type": "library",
+    "license": "MIT",
+    "autoload": {
+        "psr-4": {
+            "Inilim\\V4A\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Inilim\\Test\\": "tests/"
+        }
+    },
+    "authors": [
+        {
+            "name": "inilim"
+        }
+    ],
+    "scripts": {
+        "tests": [
+            "php vendor/bin/phpunit tests"
+        ],
+        "stan": [
+            "php vendor/bin/phpstan analyze"
+        ]
+    },
+    "require": {
+        "php": ">=8.4",
+        "inilim/tools": "^0.1"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^9.6",
+        "phpstan/phpstan": "^2.2"
+    }
+}
