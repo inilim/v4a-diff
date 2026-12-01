@@ -1,0 +1,298 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Inilim\V4A;
+
+use Inilim\V4A\Exception\DiffSyntaxException;
+use Inilim\V4A\Internal\Text;
+use Inilim\V4A\Types\DiffChunk;
+use Inilim\V4A\Types\ParsedUpdate;
+use Inilim\V4A\Types\ParserState;
+use Inilim\V4A\Types\SectionResult;
+
+/**
+ * V4A diff format parser.
+ * @internal
+ */
+final class Parser
+{
+    private const END_FILE = '*** End of File';
+    private const MODE_KEEP = 'keep';
+    private const PREFIX_TO_MODE = [
+        '+' => DiffLineType::ADD,
+        '-' => DiffLineType::DELETE,
+        ' ' => self::MODE_KEEP,
+    ];
+    private const TERMINATORS = [
+        '*** End Patch',
+        '*** Update File:',
+        '*** Delete File:',
+        '*** Add File:',
+        '*** Move to:',
+    ];
+
+    private function __construct()
+    {
+    }
+
+    /**
+     * @return list<string>
+     */
+    public static function normalizeDiffLines(string $diffText): array
+    {
+        $lines = \preg_split('/\r?\n/', $diffText);
+
+        if (false === $lines) {
+            return [];
+        }
+
+        if ([] !== $lines && '' === $lines[\count($lines) - 1]) {
+            \array_pop($lines);
+        }
+
+        return \array_values($lines);
+    }
+
+    /**
+     * @param list<string> $diffLines
+     * @return list<string>
+     */
+    public static function parseCreateDiff(array $diffLines): array
+    {
+        $state = self::createState($diffLines);
+        $outputLines = [];
+
+        while (!self::isDone($state, false)) {
+            $currentLine = $state->lines[$state->currentIndex] ?? '';
+            $state->currentIndex += 1;
+
+            if (!\str_starts_with($currentLine, '+')) {
+                throw new DiffSyntaxException(
+                    \sprintf(
+                        "line %d expected '+' prefix but got \"%s\"",
+                        $state->currentIndex,
+                        $currentLine
+                    )
+                );
+            }
+
+            $outputLines[] = \substr($currentLine, 1);
+        }
+
+        return $outputLines;
+    }
+
+    /**
+     * @param list<string> $diffLines
+     */
+    public static function parseUpdateDiff(array $diffLines, string $sourceText): ParsedUpdate
+    {
+        $state = self::createState($diffLines);
+        $sourceLines = \explode("\n", $sourceText);
+        $diffChunks = [];
+        $sourceOffset = 0;
+
+        while (!self::isDone($state, true)) {
+            $anchorText = self::consumePrefix($state, '@@ ');
+            $currentLine = $state->lines[$state->currentIndex] ?? null;
+            $hasBareAnchor = '' === $anchorText && '@@' === $currentLine;
+
+            if ($hasBareAnchor) {
+                $state->currentIndex += 1;
+            }
+
+            if ('' === $anchorText && !$hasBareAnchor && 0 !== $sourceOffset) {
+                throw new DiffSyntaxException(
+                    \sprintf(
+                        'line %d unexpected line "%s"',
+                        $state->currentIndex + 1,
+                        $currentLine ?? ''
+                    )
+                );
+            }
+
+            if ('' !== Text::trim($anchorText)) {
+                $sourceOffset = Matcher::resolveAnchor(
+                    $anchorText,
+                    $sourceLines,
+                    $sourceOffset,
+                    $state
+                );
+            }
+
+            $hunkSection = self::readSection($state->lines, $state->currentIndex);
+            $contextMatch = Matcher::findContext(
+                $sourceLines,
+                $hunkSection->contextLines,
+                $sourceOffset,
+                $hunkSection->isEndOfFile
+            );
+
+            if (-1 === $contextMatch->matchedIndex) {
+                $errorLabel = $hunkSection->isEndOfFile ? 'EOF context' : 'context';
+                $expected = $hunkSection->contextLines[0] ?? '';
+                $actual = $sourceLines[$sourceOffset] ?? '(end of file)';
+
+                throw new DiffSyntaxException(
+                    \sprintf(
+                        'line %d unmatched %s at source line %d expected "%s" but found "%s"',
+                        $state->currentIndex + 1,
+                        $errorLabel,
+                        $sourceOffset + 1,
+                        $expected,
+                        $actual
+                    )
+                );
+            }
+
+            $state->fuzzScore += $contextMatch->fuzzScore;
+
+            foreach ($hunkSection->diffChunks as $sectionChunk) {
+                $diffChunks[] = new DiffChunk(
+                    $sectionChunk->sourceIndex + $contextMatch->matchedIndex,
+                    $sectionChunk->deletedLines,
+                    $sectionChunk->insertedLines
+                );
+            }
+
+            $sourceOffset = $contextMatch->matchedIndex + \count($hunkSection->contextLines);
+            $state->currentIndex = $hunkSection->endIndex;
+        }
+
+        return new ParsedUpdate($diffChunks, $state->fuzzScore);
+    }
+
+    private static function consumePrefix(ParserState $state, string $linePrefix): string
+    {
+        $currentLine = $state->lines[$state->currentIndex] ?? null;
+
+        if (null !== $currentLine && \str_starts_with($currentLine, $linePrefix)) {
+            $state->currentIndex += 1;
+
+            return \substr($currentLine, \strlen($linePrefix));
+        }
+
+        return '';
+    }
+
+    /**
+     * @param list<string> $diffLines
+     */
+    private static function createState(array $diffLines): ParserState
+    {
+        return new ParserState([...$diffLines, self::TERMINATORS[0]], 0, 0);
+    }
+
+    private static function isDone(ParserState $state, bool $includeEndFile): bool
+    {
+        return $state->currentIndex >= \count($state->lines)
+            || self::isTerminator($state->lines[$state->currentIndex] ?? '', $includeEndFile);
+    }
+
+    private static function isSectionBoundary(string $currentLine): bool
+    {
+        return \str_starts_with($currentLine, '@@') || self::isTerminator($currentLine, true);
+    }
+
+    private static function isTerminator(string $currentLine, bool $includeEndFile): bool
+    {
+        foreach (self::TERMINATORS as $terminator) {
+            if (\str_starts_with($currentLine, $terminator)) {
+                return true;
+            }
+        }
+
+        return $includeEndFile && \str_starts_with($currentLine, self::END_FILE);
+    }
+
+    /**
+     * @param list<string> $lines
+     */
+    private static function readSection(array $lines, int $startIndex): SectionResult
+    {
+        $contextLines = [];
+        $deletedLines = [];
+        $insertedLines = [];
+        $diffChunks = [];
+        $lineMode = self::MODE_KEEP;
+        $lineIndex = $startIndex;
+        $lineCount = \count($lines);
+
+        while ($lineIndex < $lineCount) {
+            $rawLine = $lines[$lineIndex];
+
+            if (self::isSectionBoundary($rawLine) || '***' === $rawLine) {
+                break;
+            }
+
+            if (\str_starts_with($rawLine, '***')) {
+                throw new DiffSyntaxException(
+                    \sprintf('line %d unexpected marker "%s"', $lineIndex + 1, $rawLine)
+                );
+            }
+
+            $lineIndex += 1;
+            $lastMode = $lineMode;
+            $normalizedLine = '' === $rawLine ? ' ' : $rawLine;
+            $prefix = $normalizedLine[0] ?? '';
+            $resolvedMode = self::PREFIX_TO_MODE[$prefix] ?? null;
+
+            if (null === $resolvedMode) {
+                throw new DiffSyntaxException(
+                    \sprintf('line %d unexpected line prefix "%s"', $lineIndex, $normalizedLine)
+                );
+            }
+
+            $lineMode = $resolvedMode;
+            $unprefixedLine = \substr($normalizedLine, 1);
+
+            if (self::MODE_KEEP === $lineMode && self::MODE_KEEP !== $lastMode) {
+                if ([] !== $deletedLines || [] !== $insertedLines) {
+                    $diffChunks[] = new DiffChunk(
+                        \count($contextLines) - \count($deletedLines),
+                        $deletedLines,
+                        $insertedLines
+                    );
+                    $deletedLines = [];
+                    $insertedLines = [];
+                }
+            }
+
+            if (DiffLineType::DELETE === $lineMode) {
+                $deletedLines[] = $unprefixedLine;
+                $contextLines[] = $unprefixedLine;
+            } elseif (DiffLineType::ADD === $lineMode) {
+                $insertedLines[] = $unprefixedLine;
+            } else {
+                $contextLines[] = $unprefixedLine;
+            }
+        }
+
+        if ([] !== $deletedLines || [] !== $insertedLines) {
+            $diffChunks[] = new DiffChunk(
+                \count($contextLines) - \count($deletedLines),
+                $deletedLines,
+                $insertedLines
+            );
+        }
+
+        if ($lineIndex < $lineCount && self::END_FILE === $lines[$lineIndex]) {
+            return new SectionResult($contextLines, $diffChunks, $lineIndex + 1, true);
+        }
+
+        if ($lineIndex === $startIndex) {
+            $line = $lines[$lineIndex] ?? '';
+
+            throw new DiffSyntaxException(
+                \sprintf(
+                    'line %d empty section, expected content but got "%s"',
+                    $lineIndex + 1,
+                    $line
+                )
+            );
+        }
+
+        return new SectionResult($contextLines, $diffChunks, $lineIndex, false);
+    }
+}

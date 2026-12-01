@@ -1,0 +1,285 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Inilim\V4A;
+
+use Inilim\V4A\Internal\FilePatcher;
+use Inilim\V4A\Internal\Text;
+use Inilim\V4A\Types\ApplyDiffResult;
+use Inilim\V4A\Types\DiffChunk;
+use Inilim\V4A\Types\DiffLine;
+use Inilim\V4A\Types\FileApplyResult;
+
+/**
+ * V4A context-anchored diff applicator.
+ * @api
+ */
+final class V4A
+{
+    private const ENVELOPE_EXACT = [
+        '*** Begin Patch',
+        '*** End Patch',
+        '\\ No newline at end of file',
+    ];
+
+    private const ENVELOPE_PREFIXES = [
+        '*** Add File:',
+        '*** Delete File:',
+        '*** Move to:',
+        '*** Update File:',
+        '--- a/',
+        '--- a\\',
+        '+++ b/',
+        '+++ b\\',
+    ];
+
+    private function __construct()
+    {
+    }
+
+    public static function apply(
+        ?string $sourceText,
+        ?string $diffText,
+        ApplyMode|string $mode = ApplyMode::UPDATE
+    ): ApplyDiffResult {
+        $sourceText = $sourceText ?? '';
+        $diffText = $diffText ?? '';
+        $mode = ApplyMode::fromInput($mode);
+        $sourceText = Text::normalizeNewlines($sourceText);
+
+        if (ApplyMode::DELETE === $mode) {
+            return self::buildResult(
+                $sourceText,
+                '',
+                \explode("\n", $sourceText),
+                DiffLineType::DELETE
+            );
+        }
+
+        $diffLines = self::stripLeadingEmpty(
+            self::stripEnvelope(Parser::normalizeDiffLines($diffText))
+        );
+
+        if (ApplyMode::CREATE === $mode) {
+            $resultLines = Parser::parseCreateDiff($diffLines);
+            $resultText = \implode("\n", $resultLines);
+
+            return self::buildResult(
+                $sourceText,
+                $resultText,
+                $resultLines,
+                DiffLineType::ADD
+            );
+        }
+
+        $parsedUpdate = Parser::parseUpdateDiff($diffLines, $sourceText);
+
+        return self::applyChunks($sourceText, $parsedUpdate->diffChunks);
+    }
+
+    public static function applyString(
+        ?string $sourceText,
+        ?string $diffText,
+        ApplyMode|string $mode = ApplyMode::UPDATE
+    ): ApplyDiffResult {
+        return self::apply($sourceText, $diffText, $mode);
+    }
+
+    /**
+     * @return list<DiffLine>
+     */
+    public static function refine(mixed $diffLines): array
+    {
+        return Refiner::refine($diffLines);
+    }
+
+    public static function applyFile(
+        string $path,
+        string $diffText,
+        ApplyMode|string $mode = ApplyMode::UPDATE,
+        ?string $targetPath = null
+    ): FileApplyResult {
+        return FilePatcher::apply(
+            $path,
+            $diffText,
+            ApplyMode::fromInput($mode),
+            $targetPath
+        );
+    }
+
+    public static function applyToFile(
+        string $path,
+        string $diffText,
+        ApplyMode|string $mode = ApplyMode::UPDATE,
+        ?string $targetPath = null
+    ): FileApplyResult {
+        return self::applyFile($path, $diffText, $mode, $targetPath);
+    }
+
+    /**
+     * @param list<DiffChunk> $diffChunks
+     */
+    private static function applyChunks(string $sourceText, array $diffChunks): ApplyDiffResult
+    {
+        $sourceLines = \explode("\n", $sourceText);
+        $sourceLineCount = \count($sourceLines);
+        $outputLines = [];
+        $diffOutput = [];
+        $sourceOffset = 0;
+        $newLineCounter = 1;
+
+        foreach ($diffChunks as $diffChunk) {
+            if ($diffChunk->sourceIndex > $sourceLineCount) {
+                throw new \RangeException(
+                    \sprintf(
+                        'chunk targets source line %d but file only has %d lines',
+                        $diffChunk->sourceIndex + 1,
+                        $sourceLineCount
+                    )
+                );
+            }
+
+            if ($sourceOffset > $diffChunk->sourceIndex) {
+                throw new \RangeException(
+                    \sprintf(
+                        'overlapping chunk at source line %d but cursor already at line %d',
+                        $diffChunk->sourceIndex + 1,
+                        $sourceOffset + 1
+                    )
+                );
+            }
+
+            for (
+                $lineIndex = $sourceOffset;
+                $lineIndex < $diffChunk->sourceIndex;
+                $lineIndex += 1
+            ) {
+                $value = $sourceLines[$lineIndex];
+                $outputLines[] = $value;
+                $diffOutput[] = new DiffLine(
+                    DiffLineType::EQUAL,
+                    $value,
+                    $lineIndex + 1,
+                    $newLineCounter
+                );
+                $newLineCounter += 1;
+            }
+
+            $sourceOffset = $diffChunk->sourceIndex;
+
+            foreach ($diffChunk->deletedLines as $deletedLine) {
+                $diffOutput[] = new DiffLine(
+                    DiffLineType::DELETE,
+                    $deletedLine,
+                    $sourceOffset + 1,
+                    null
+                );
+                $sourceOffset += 1;
+            }
+
+            foreach ($diffChunk->insertedLines as $insertedLine) {
+                $outputLines[] = $insertedLine;
+                $diffOutput[] = new DiffLine(
+                    DiffLineType::ADD,
+                    $insertedLine,
+                    null,
+                    $newLineCounter
+                );
+                $newLineCounter += 1;
+            }
+        }
+
+        for ($lineIndex = $sourceOffset; $lineIndex < $sourceLineCount; $lineIndex += 1) {
+            $value = $sourceLines[$lineIndex];
+            $outputLines[] = $value;
+            $diffOutput[] = new DiffLine(
+                DiffLineType::EQUAL,
+                $value,
+                $lineIndex + 1,
+                $newLineCounter
+            );
+            $newLineCounter += 1;
+        }
+
+        return new ApplyDiffResult(
+            \implode("\n", $outputLines),
+            $diffOutput,
+            $sourceText
+        );
+    }
+
+    /**
+     * @param list<string> $lines
+     */
+    private static function buildResult(
+        string $sourceText,
+        string $resultText,
+        array $lines,
+        string $type
+    ): ApplyDiffResult {
+        $diffOutput = [];
+
+        foreach ($lines as $index => $value) {
+            $oldLine = DiffLineType::DELETE === $type ? $index + 1 : null;
+            $newLine = DiffLineType::ADD === $type ? $index + 1 : null;
+            $diffOutput[] = new DiffLine($type, $value, $oldLine, $newLine);
+        }
+
+        return new ApplyDiffResult($resultText, $diffOutput, $sourceText);
+    }
+
+    /**
+     * @param list<string> $diffLines
+     * @return list<string>
+     */
+    private static function stripEnvelope(array $diffLines): array
+    {
+        $filteredLines = [];
+
+        foreach ($diffLines as $currentLine) {
+            $trimmedLine = Text::trim($currentLine);
+
+            if (\in_array($trimmedLine, self::ENVELOPE_EXACT, true)) {
+                continue;
+            }
+
+            $hasPrefix = false;
+
+            foreach (self::ENVELOPE_PREFIXES as $prefix) {
+                if (\str_starts_with($trimmedLine, $prefix)) {
+                    $hasPrefix = true;
+                    break;
+                }
+            }
+
+            if ($hasPrefix) {
+                continue;
+            }
+
+            $filteredLines[] = $currentLine;
+        }
+
+        return $filteredLines;
+    }
+
+    /**
+     * @param list<string> $diffLines
+     * @return list<string>
+     */
+    private static function stripLeadingEmpty(array $diffLines): array
+    {
+        $startIndex = 0;
+        $lineCount = \count($diffLines);
+
+        while ($startIndex < $lineCount && '' === $diffLines[$startIndex]) {
+            $startIndex += 1;
+        }
+
+        if (0 === $startIndex) {
+            return $diffLines;
+        }
+
+        return \array_slice($diffLines, $startIndex);
+    }
+}
