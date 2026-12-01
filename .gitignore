@@ -1,0 +1,8 @@
+# dirs
+/vendor
+/.sandbox
+/.aicoder
+
+# files
+/composer.lock
+.env
