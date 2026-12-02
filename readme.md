@@ -24,6 +24,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 - [Public API](#public-api)
 - [Diff Generation](#diff-generation)
 - [Working with Files](#working-with-files)
+- [Multi-file Patches](#multi-file-patches)
 - [Results](#results)
 - [Diff Refinement](#diff-refinement)
 - [Fuzzy Matching](#fuzzy-matching)
@@ -38,6 +39,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 - **Context-aware application.** Source lines are matched by context, not just by line number.
 - **Readable format.** The `+`, `-`, and `@@` anchors are human-readable.
 - **Create, update, delete, move.** String API and file API with atomic writes.
+- **Multi-file transactions.** Route patches with `*** Add File`, `*** Delete File`, `*** Update File`, and `*** Move to` headers and roll back on failure.
 - **Diff generation.** Builds a V4A patch from two strings or files.
 - **Fuzzy matching.** Tolerates differences in whitespace, Unicode quotes, dashes, and non-breaking spaces.
 - **Structured result.** Get the resulting text and a list of lines with `oldLine` and `newLine` numbers.
@@ -152,7 +154,7 @@ The following lines are supported:
 - `\ No newline at end of file`
 
 > [!IMPORTANT]
-> The `*** Add File`, `*** Delete File`, and `*** Update File` headers do not perform automatic routing across multiple files. One call applies a patch to one source. For multi-file patches, iterate over the files yourself and call `V4A::applyFile()` for each file.
+> In `V4A::apply()` and `V4A::applyFile()`, these headers are compatibility wrappers and do not route across multiple files. Use `V4A::applyFiles()`, `V4A::applyPatch()`, or `V4A::applyMultiFile()` for automatic routing and transactional multi-file application.
 
 ---
 
@@ -273,6 +275,27 @@ Applies a patch to a file. For `CREATE`, the `$path` parameter is the file to cr
 
 Alias of `V4A::applyFile()`.
 
+### `V4A::applyFiles()`
+
+~~~php
+public static function applyFiles(
+    string $diffText,
+    string $basePath = '.'
+): MultiFileApplyResult
+~~~
+
+Applies a routed multi-file patch. File operations are selected by `*** Add File:`, `*** Delete File:`, and `*** Update File:`. An `*** Update File:` section may contain `*** Move to:` to move the updated file. Relative paths are resolved against `$basePath`.
+
+All operations are prepared in memory first. The resulting file set is committed as a single best-effort transaction with rollback on failure.
+
+### `V4A::applyPatch()`
+
+Alias of `V4A::applyFiles()`.
+
+### `V4A::applyMultiFile()`
+
+Alias of `V4A::applyFiles()`.
+
 ### `V4A::refine()`
 
 ~~~php
@@ -371,6 +394,58 @@ Result flags:
 - `deleted` — `true` only for `ApplyMode::DELETE`.
 - With `MOVE`, the source file is deleted, but `deleted` remains `false`: `targetPath` indicates the move.
 
+For multi-file patches, use `V4A::applyFiles()` or its aliases. See the next section.
+
+---
+
+## Multi-file Patches
+
+`V4A::applyFiles()` routes a patch by file header instead of applying it to a single source.
+
+~~~php
+$result = V4A::applyFiles(
+    <<<'DIFF'
+*** Begin Patch
+*** Update File: src/Greeter.php
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+*** Add File: src/GreeterInterface.php
++<?php
++
++namespace App;
++
++interface GreeterInterface
++{
++}
+*** Delete File: src/LegacyGreeter.php
+*** Update File: src/OldGreeter.php
+*** Move to: src/NewGreeter.php
+@@ final class OldGreeter
+-final class OldGreeter
++final class NewGreeter
+*** End Patch
+DIFF,
+    __DIR__
+);
+
+$result->files;    // list<FileApplyResult>
+$result->diff;     // original patch
+$result->basePath; // resolved base path
+~~~
+
+- `*** Add File:` creates the file from `+` lines.
+- `*** Delete File:` removes the file. Its body is ignored.
+- `*** Update File:` applies the following hunks to an existing file.
+- `*** Move to:` moves the file updated by the current `*** Update File:` section. It must be inside an update section.
+- Relative paths are resolved against `$basePath`; absolute paths are preserved.
+- `*** Begin Patch` and `*** End Patch` are optional wrappers.
+
+All operations are prepared in memory first. The final file set is committed as a single best-effort transaction. If validation, content application, or commit fails, files already changed by the commit are restored and newly created files are removed.
+
+> [!IMPORTANT]
+> Multi-file rollback is not an OS-level filesystem snapshot. The library does not provide file locking, so use external synchronization for concurrent changes.
+
 ---
 
 ## Results
@@ -455,6 +530,18 @@ $result->written;    // bool
 $result->deleted;    // bool
 ~~~
 
+### `MultiFileApplyResult`
+
+~~~php
+use Inilim\V4A\Types\MultiFileApplyResult;
+
+$result->files;    // list<FileApplyResult>
+$result->diff;     // original patch text
+$result->basePath; // resolved base path
+~~~
+
+The `toArray()` method returns the structured result of every routed file operation.
+
 ---
 
 ## Diff Refinement
@@ -519,7 +606,7 @@ The `*** End of File` marker makes the library search for context closer to the 
 | Exception | When it occurs |
 |---|---|
 | `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, ambiguous exact anchor. |
-| `RuntimeException` | File does not exist, file already exists, no access to directory, failed to create temporary file, failed to move or delete file. |
+| `RuntimeException` | File does not exist, file already exists, no access to directory, failed to create temporary file, failed to move or delete file, failed multi-file transaction. |
 | `RangeException` | Chunk is out of source bounds or overlaps with an already applied chunk. |
 | `ValueError` | An unknown mode string constant was passed to `ApplyMode::from()`. |
 
@@ -554,6 +641,8 @@ try {
 - Changes are written via a temporary file in the same directory.
 - Writing and buffer flushing are performed first, then replacement via `rename`.
 - For `MOVE`, an attempt is made to roll back the target copy if deleting the source fails.
+- For multi-file patches, all operations are simulated in memory before any file is changed.
+- If a commit step fails, changed files are restored and newly created files are removed.
 - The library creates missing destination directories on write, but does not try to guess the project structure.
 - There is no built-in file locking. Use external synchronization for concurrent changes.
 
@@ -561,8 +650,10 @@ try {
 
 ## Limitations
 
-- One call — one source/document. Multi-file patches are not split automatically.
-- `*** Update File`, `*** Add File`, and `*** Delete File` are compatibility headers but do not select the file for you.
+- `V4A::apply()`, `V4A::applyString()`, `V4A::applyFile()`, and `V4A::applyToFile()` apply one patch to one source. Use `V4A::applyFiles()` for automatic multi-file routing.
+- `*** Update File`, `*** Add File`, and `*** Delete File` route only in the multi-file API; in the single-source API they remain compatibility headers.
+- `*** Move to:` must be inside an `*** Update File:` section.
+- Multi-file rollback is best effort and is not a substitute for an OS-level transaction or external locking.
 - In `DELETE` mode, the diff content is ignored.
 - The service line `\ No newline at end of file` is accepted for compatibility and ignored.
 - Missing destination directories are created automatically on write.

@@ -8,11 +8,13 @@ use Inilim\Tool\File;
 use Inilim\Tool\FS;
 use Inilim\V4A\Internal\DiffGenerator;
 use Inilim\V4A\Internal\FilePatcher;
+use Inilim\V4A\Internal\MultiFilePatcher;
 use Inilim\V4A\Internal\Text;
 use Inilim\V4A\Types\ApplyDiffResult;
 use Inilim\V4A\Types\DiffChunk;
 use Inilim\V4A\Types\DiffLine;
 use Inilim\V4A\Types\FileApplyResult;
+use Inilim\V4A\Types\MultiFileApplyResult;
 
 /**
  * V4A context-anchored diff applicator.
@@ -157,6 +159,27 @@ final class V4A
         ?string $targetPath = null
     ): FileApplyResult {
         return self::applyFile($path, $diffText, $mode, $targetPath);
+    }
+
+    public static function applyFiles(
+        string $diffText,
+        string $basePath = '.'
+    ): MultiFileApplyResult {
+        return MultiFilePatcher::apply($diffText, $basePath);
+    }
+
+    public static function applyPatch(
+        string $diffText,
+        string $basePath = '.'
+    ): MultiFileApplyResult {
+        return self::applyFiles($diffText, $basePath);
+    }
+
+    public static function applyMultiFile(
+        string $diffText,
+        string $basePath = '.'
+    ): MultiFileApplyResult {
+        return self::applyFiles($diffText, $basePath);
     }
 
     /**
