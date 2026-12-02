@@ -439,10 +439,10 @@ The third parameter sets the path in the `*** Update File:` header. If omitted, 
 
 Result flags:
 
-- `written` — `true` if the file was written or overwritten, or would be written in dry-run mode.
-- `written` — `false` for `UPDATE` with no changes, for a no-op `MOVE` to the same path, and when a preview has no content changes.
-- `deleted` — `true` for `ApplyMode::DELETE`, or would be deleted in dry-run mode.
-- `dryRun` — `true` when no filesystem changes were made.
+- `written` - `true` if the file was written or overwritten, or would be written in dry-run mode.
+- `written` - `false` for `UPDATE` with no changes, for a no-op `MOVE` to the same path, and when a preview has no content changes.
+- `deleted` - `true` for `ApplyMode::DELETE`, or would be deleted in dry-run mode.
+- `dryRun` - `true` when no filesystem changes were made.
 - With `MOVE`, the source file is deleted, but `deleted` remains `false`: `targetPath` indicates the move.
 
 For multi-file patches, use `V4A::applyFiles()` or its aliases. See the next sections.
