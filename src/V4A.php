@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Inilim\V4A;
 
+use Inilim\Tool\File;
+use Inilim\Tool\FS;
+use Inilim\V4A\Internal\DiffGenerator;
 use Inilim\V4A\Internal\FilePatcher;
 use Inilim\V4A\Internal\Text;
 use Inilim\V4A\Types\ApplyDiffResult;
@@ -92,6 +95,45 @@ final class V4A
     public static function refine(mixed $diffLines): array
     {
         return Refiner::refine($diffLines);
+    }
+
+    public static function generate(
+        ?string $sourceText,
+        ?string $targetText,
+        int $contextLines = 3
+    ): string {
+        return DiffGenerator::generate($sourceText, $targetText, $contextLines);
+    }
+
+    public static function generateString(
+        ?string $sourceText,
+        ?string $targetText,
+        int $contextLines = 3
+    ): string {
+        return self::generate($sourceText, $targetText, $contextLines);
+    }
+
+    public static function generateFile(
+        string $sourcePath,
+        string $targetPath,
+        ?string $filePath = null,
+        int $contextLines = 3
+    ): string {
+        $sourceText = self::readFile($sourcePath);
+        $targetText = self::readFile($targetPath);
+        $patchText = self::generate($sourceText, $targetText, $contextLines);
+
+        if ('' === $patchText) {
+            return '';
+        }
+
+        $resolvedFilePath = $filePath;
+
+        if (null === $resolvedFilePath || '' === $resolvedFilePath) {
+            $resolvedFilePath = $sourcePath;
+        }
+
+        return \sprintf("*** Update File: %s\n%s", $resolvedFilePath, $patchText);
     }
 
     public static function applyFile(
@@ -281,5 +323,20 @@ final class V4A
         }
 
         return \array_slice($diffLines, $startIndex);
+    }
+
+    private static function readFile(string $path): string
+    {
+        if (!FS::isFile($path)) {
+            throw new \RuntimeException(\sprintf('file does not exist: %s', $path));
+        }
+
+        $sourceText = File::get($path)['result'];
+
+        if (null === $sourceText) {
+            throw new \RuntimeException(\sprintf('unable to read file: %s', $path));
+        }
+
+        return $sourceText;
     }
 }
