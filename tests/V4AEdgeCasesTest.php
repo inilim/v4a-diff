@@ -477,12 +477,12 @@ final class V4AEdgeCasesTest extends V4ATestCase
         $this->assertSame("ok\ntail", $result->text);
     }
 
-    public function testMixedLineEndingsArePreservedOutsideInsertedLines(): void
+    public function testMixedLineEndingsAreNormalizedToLf(): void
     {
         $result = V4A::apply("a\r\nb\nc", "@@\n a\n-b\n+B\n c");
 
-        $this->assertSame("a\r\nB\nc", $result->text);
-        $this->assertSame("a\r\nb\nc", $result->source);
+        $this->assertSame("a\nB\nc", $result->text);
+        $this->assertSame("a\nb\nc", $result->source);
     }
 
     public function testMoveModeWithEndOfFileEdit(): void
