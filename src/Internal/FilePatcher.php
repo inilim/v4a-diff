@@ -162,6 +162,18 @@ final class FilePatcher
         $directory = \dirname($path);
 
         if (!FS::isDir($directory)) {
+            try {
+                $filesystem->mkdir($directory, 0777);
+            } catch (\Throwable $exception) {
+                throw new \RuntimeException(
+                    \sprintf('unable to create directory: %s', $directory),
+                    0,
+                    $exception
+                );
+            }
+        }
+
+        if (!FS::isDir($directory)) {
             throw new \RuntimeException(
                 \sprintf('directory does not exist: %s', $directory)
             );
