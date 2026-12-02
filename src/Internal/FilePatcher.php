@@ -35,8 +35,10 @@ final class FilePatcher
                 throw new \RuntimeException(\sprintf('file already exists: %s', $path));
             }
 
+            self::assertDirectoryExists($path);
+
             $result = V4A::apply('', $diffText, ApplyMode::CREATE);
-            self::writeAtomically($path, $result->text, null);
+            AtomicFileWriter::write($path, $result->text, null);
 
             return new FileApplyResult($result, $path, $path, true, false);
         }
@@ -51,7 +53,7 @@ final class FilePatcher
             throw new \RuntimeException(\sprintf('unable to read file: %s', $path));
         }
 
-        $fileMode = self::detectFileMode($path);
+        $fileMode = AtomicFileWriter::detectMode($path);
 
         if (ApplyMode::DELETE === $mode) {
             $result = V4A::apply($sourceText, $diffText, ApplyMode::DELETE);
@@ -94,7 +96,8 @@ final class FilePatcher
                 );
             }
 
-            self::writeAtomically($resolvedTarget, $result->text, $fileMode);
+            self::assertDirectoryExists($resolvedTarget);
+            AtomicFileWriter::write($resolvedTarget, $result->text, $fileMode);
 
             try {
                 $filesystem->remove($path);
@@ -122,15 +125,21 @@ final class FilePatcher
         return new FileApplyResult($result, $path, $path, $written, false);
     }
 
-    private static function detectFileMode(string $path): ?int
+    private static function assertDirectoryExists(string $path): void
     {
-        $permissions = FS::filePerms($path);
+        $directory = \dirname($path);
 
-        if (null === $permissions) {
-            return null;
+        if (!FS::isDir($directory)) {
+            throw new \RuntimeException(
+                \sprintf('directory does not exist: %s', $directory)
+            );
         }
 
-        return $permissions & 0777;
+        if (!\is_writable($directory)) {
+            throw new \RuntimeException(
+                \sprintf('directory is not writable: %s', $directory)
+            );
+        }
     }
 
     private static function extractMoveTarget(string $diffText): ?string
@@ -156,118 +165,6 @@ final class FilePatcher
         return null;
     }
 
-    private static function writeAtomically(string $path, string $content, ?int $mode): void
-    {
-        $filesystem = new Filesystem();
-        $directory = \dirname($path);
-
-        if (!FS::isDir($directory)) {
-            try {
-                $filesystem->mkdir($directory, 0777);
-            } catch (\Throwable $exception) {
-                throw new \RuntimeException(
-                    \sprintf('unable to create directory: %s', $directory),
-                    0,
-                    $exception
-                );
-            }
-        }
-
-        if (!FS::isDir($directory)) {
-            throw new \RuntimeException(
-                \sprintf('directory does not exist: %s', $directory)
-            );
-        }
-
-        if (!\is_writable($directory)) {
-            throw new \RuntimeException(
-                \sprintf('directory is not writable: %s', $directory)
-            );
-        }
-
-        $temporaryPath = \tempnam($directory, '.v4a-');
-
-        if (false === $temporaryPath) {
-            throw new \RuntimeException(
-                \sprintf('unable to create temporary file in: %s', $directory)
-            );
-        }
-
-        try {
-            $handle = \fopen($temporaryPath, 'wb');
-
-            if (false === $handle) {
-                throw new \RuntimeException(
-                    \sprintf('unable to open temporary file: %s', $temporaryPath)
-                );
-            }
-
-            try {
-                $length = \strlen($content);
-                $offset = 0;
-
-                while ($offset < $length) {
-                    $written = \fwrite($handle, \substr($content, $offset));
-
-                    if (false === $written || 0 === $written) {
-                        throw new \RuntimeException(
-                            \sprintf('unable to write temporary file: %s', $temporaryPath)
-                        );
-                    }
-
-                    $offset += $written;
-                }
-
-                if (!\fflush($handle)) {
-                    throw new \RuntimeException(
-                        \sprintf('unable to flush temporary file: %s', $temporaryPath)
-                    );
-                }
-
-                if (\function_exists('fsync')) {
-                    \fsync($handle);
-                }
-            } finally {
-                \fclose($handle);
-            }
-
-            $permissions = $mode;
-
-            if (null === $permissions) {
-                $permissions = 0666 & ~\umask();
-            }
-
-            try {
-                $filesystem->chmod($temporaryPath, $permissions);
-            } catch (\Throwable $exception) {
-                throw new \RuntimeException(
-                    \sprintf('unable to set permissions: %s', $temporaryPath),
-                    0,
-                    $exception
-                );
-            }
-
-            try {
-                $filesystem->rename($temporaryPath, $path, true);
-            } catch (\Throwable $exception) {
-                throw new \RuntimeException(
-                    \sprintf('unable to replace file: %s', $path),
-                    0,
-                    $exception
-                );
-            }
-        } catch (\Throwable $exception) {
-            if (FS::isFile($temporaryPath)) {
-                try {
-                    $filesystem->remove($temporaryPath);
-                } catch (\Throwable) {
-                }
-            }
-
-            throw $exception;
-        }
-    }
-
     private static function writeIfChanged(
         string $path,
         string $text,
@@ -278,7 +175,8 @@ final class FilePatcher
             return false;
         }
 
-        self::writeAtomically($path, $text, $mode);
+        self::assertDirectoryExists($path);
+        AtomicFileWriter::write($path, $text, $mode);
 
         return true;
     }

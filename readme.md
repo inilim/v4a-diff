@@ -53,7 +53,8 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 - PHP 8.4 or higher.
 - Composer.
 - For advanced Unicode normalization, the `intl` extension with the `Normalizer` class is recommended. The library continues to work without it.
-- For file operations, the source file must exist and the destination directory must be writable. Missing destination directories are created automatically.
+- For single-file operations, the source file must exist and the destination directory must already exist and be writable. Missing destination directories cause a `RuntimeException`.
+- For multi-file operations, missing destination directories are created automatically.
 
 ---
 
@@ -192,7 +193,7 @@ DIFF,
 ~~~
 
 > [!NOTE]
-> All meaningful lines of a create patch must start with `+`. Missing destination directories are created automatically.
+> All meaningful lines of a create patch must start with `+`. The destination directory must already exist for the single-file API.
 
 ### DELETE
 
@@ -236,7 +237,7 @@ DIFF,
 );
 ~~~
 
-If `targetPath` is provided, it takes precedence over `*** Move to:`. If the target is not specified in either place, a `RuntimeException` is thrown.
+If `targetPath` is provided, it takes precedence over `*** Move to:`. If the target is not specified in either place, a `RuntimeException` is thrown. The destination directory must already exist.
 
 ---
 
@@ -331,7 +332,7 @@ public static function generateFile(
 ): string
 ~~~
 
-Reads two files and returns a V4A patch with a `*** Update File:` header. If `$filePath` is not specified, `$sourcePath` is used in the header. If the file contents are equal, an empty string is returned.
+Reads two files and returns a V4A patch with a `*** Update File:` header. If `$filePath` is not specified, the `$sourcePath` is used in the header. If the file contents are equal, an empty string is returned.
 
 ### Line Type Constants
 
@@ -385,7 +386,8 @@ The third parameter sets the path in the `*** Update File:` header. If omitted, 
 - The permission mode of an existing file is preserved for `UPDATE` and `MOVE`.
 - When creating a new file, permissions are computed as `0666 & ~umask()`.
 - If deleting the source after a move fails, the library attempts to delete the already-created target copy.
-- Missing destination directories are created automatically on write.
+- For single-file operations, the destination directory must already exist. Missing directories cause a `RuntimeException`.
+- Multi-file operations create missing destination directories automatically during the commit phase.
 
 Result flags:
 
@@ -440,8 +442,9 @@ $result->basePath; // resolved base path
 - `*** Move to:` moves the file updated by the current `*** Update File:` section. It must be inside an update section.
 - Relative paths are resolved against `$basePath`; absolute paths are preserved.
 - `*** Begin Patch` and `*** End Patch` are optional wrappers.
+- Missing destination directories are created automatically during the commit phase.
 
-All operations are prepared in memory first. The final file set is committed as a single best-effort transaction. If validation, content application, or commit fails, files already changed by the commit are restored and newly created files are removed.
+All operations are prepared in memory first. The final file set is committed as a single best-effort transaction. If validation, content application, or commit fails, files already changed during the commit are restored and newly created files are removed.
 
 > [!IMPORTANT]
 > Multi-file rollback is not an OS-level filesystem snapshot. The library does not provide file locking, so use external synchronization for concurrent changes.
@@ -606,7 +609,7 @@ The `*** End of File` marker makes the library search for context closer to the 
 | Exception | When it occurs |
 |---|---|
 | `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, ambiguous exact anchor. |
-| `RuntimeException` | File does not exist, file already exists, no access to directory, failed to create temporary file, failed to move or delete file, failed multi-file transaction. |
+| `RuntimeException` | File does not exist, file already exists, missing destination directory, no access to directory, failed to create temporary file, failed to move or delete file, failed multi-file transaction. |
 | `RangeException` | Chunk is out of source bounds or overlaps with an already applied chunk. |
 | `ValueError` | An unknown mode string constant was passed to `ApplyMode::from()`. |
 
@@ -643,7 +646,9 @@ try {
 - For `MOVE`, an attempt is made to roll back the target copy if deleting the source fails.
 - For multi-file patches, all operations are simulated in memory before any file is changed.
 - If a commit step fails, changed files are restored and newly created files are removed.
-- The library creates missing destination directories on write, but does not try to guess the project structure.
+- For single-file operations, the destination directory must already exist.
+- For multi-file operations, missing destination directories are created automatically during the commit phase.
+- The library does not try to guess the project structure.
 - There is no built-in file locking. Use external synchronization for concurrent changes.
 
 ---
@@ -653,10 +658,10 @@ try {
 - `V4A::apply()`, `V4A::applyString()`, `V4A::applyFile()`, and `V4A::applyToFile()` apply one patch to one source. Use `V4A::applyFiles()` for automatic multi-file routing.
 - `*** Update File`, `*** Add File`, and `*** Delete File` route only in the multi-file API; in the single-source API they remain compatibility headers.
 - `*** Move to:` must be inside an `*** Update File:` section.
+- Single-file operations do not create missing destination directories. Multi-file operations do.
 - Multi-file rollback is best effort and is not a substitute for an OS-level transaction or external locking.
 - In `DELETE` mode, the diff content is ignored.
 - The service line `\ No newline at end of file` is accepted for compatibility and ignored.
-- Missing destination directories are created automatically on write.
 - There is no built-in file locking.
 - Fuzzy matching does not replace business validation of the result. Use sufficient context for repeated sections.
 

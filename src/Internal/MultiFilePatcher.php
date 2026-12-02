@@ -266,10 +266,10 @@ final class MultiFilePatcher
     private static function resolveBasePath(string $basePath): string
     {
         if ('' === $basePath) {
-            $basePath = '.';
+            return '.';
         }
 
-        return Path::canonicalize($basePath);
+        return $basePath;
     }
 
     private static function resolvePath(string $basePath, string $path): string
@@ -281,10 +281,21 @@ final class MultiFilePatcher
         }
 
         if (Path::isAbsolute($path)) {
-            return Path::canonicalize($path);
+            return $path;
         }
 
-        return Path::canonicalize(Path::join($basePath, $path));
+        if ('' === $basePath || '.' === $basePath) {
+            return $path;
+        }
+
+        $trimmedBasePath = \rtrim($basePath, '/\\');
+        $trimmedPath = \ltrim($path, '/\\');
+
+        if ('' === $trimmedBasePath) {
+            return \DIRECTORY_SEPARATOR . $trimmedPath;
+        }
+
+        return $trimmedBasePath . \DIRECTORY_SEPARATOR . $trimmedPath;
     }
 
     private static function commit(VirtualFileSystem $virtualFileSystem): void
