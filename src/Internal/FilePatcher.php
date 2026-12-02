@@ -10,6 +10,7 @@ use Inilim\V4A\ApplyMode;
 use Inilim\V4A\Parser;
 use Inilim\V4A\Types\FileApplyResult;
 use Inilim\V4A\V4A;
+use Symfony\Component\Filesystem\Filesystem;
 
 /**
  * Safe file adapter for V4A.
@@ -27,8 +28,10 @@ final class FilePatcher
         ApplyMode $mode,
         ?string $targetPath
     ): FileApplyResult {
+        $filesystem = new Filesystem();
+
         if (ApplyMode::CREATE === $mode) {
-            if (FS::exists($path)) {
+            if ($filesystem->exists($path)) {
                 throw new \RuntimeException(\sprintf('file already exists: %s', $path));
             }
 
@@ -53,8 +56,14 @@ final class FilePatcher
         if (ApplyMode::DELETE === $mode) {
             $result = V4A::apply($sourceText, $diffText, ApplyMode::DELETE);
 
-            if (!FS::unlink($path)) {
-                throw new \RuntimeException(\sprintf('unable to delete file: %s', $path));
+            try {
+                $filesystem->remove($path);
+            } catch (\Throwable $exception) {
+                throw new \RuntimeException(
+                    \sprintf('unable to delete file: %s', $path),
+                    0,
+                    $exception
+                );
             }
 
             return new FileApplyResult($result, $path, null, false, true);
@@ -79,7 +88,7 @@ final class FilePatcher
                 return new FileApplyResult($result, $path, $path, $written, false);
             }
 
-            if (FS::exists($resolvedTarget)) {
+            if ($filesystem->exists($resolvedTarget)) {
                 throw new \RuntimeException(
                     \sprintf('target file already exists: %s', $resolvedTarget)
                 );
@@ -87,13 +96,20 @@ final class FilePatcher
 
             self::writeAtomically($resolvedTarget, $result->text, $fileMode);
 
-            if (!FS::unlink($path)) {
+            try {
+                $filesystem->remove($path);
+            } catch (\Throwable $exception) {
                 if (FS::isFile($resolvedTarget)) {
-                    FS::unlink($resolvedTarget);
+                    try {
+                        $filesystem->remove($resolvedTarget);
+                    } catch (\Throwable) {
+                    }
                 }
 
                 throw new \RuntimeException(
-                    \sprintf('unable to delete source file: %s', $path)
+                    \sprintf('unable to delete source file: %s', $path),
+                    0,
+                    $exception
                 );
             }
 
@@ -142,6 +158,7 @@ final class FilePatcher
 
     private static function writeAtomically(string $path, string $content, ?int $mode): void
     {
+        $filesystem = new Filesystem();
         $directory = \dirname($path);
 
         if (!FS::isDir($directory)) {
@@ -208,20 +225,31 @@ final class FilePatcher
                 $permissions = 0666 & ~\umask();
             }
 
-            if (!\chmod($temporaryPath, $permissions)) {
+            try {
+                $filesystem->chmod($temporaryPath, $permissions);
+            } catch (\Throwable $exception) {
                 throw new \RuntimeException(
-                    \sprintf('unable to set permissions: %s', $temporaryPath)
+                    \sprintf('unable to set permissions: %s', $temporaryPath),
+                    0,
+                    $exception
                 );
             }
 
-            if (!\rename($temporaryPath, $path)) {
+            try {
+                $filesystem->rename($temporaryPath, $path, true);
+            } catch (\Throwable $exception) {
                 throw new \RuntimeException(
-                    \sprintf('unable to replace file: %s', $path)
+                    \sprintf('unable to replace file: %s', $path),
+                    0,
+                    $exception
                 );
             }
         } catch (\Throwable $exception) {
             if (FS::isFile($temporaryPath)) {
-                FS::unlink($temporaryPath);
+                try {
+                    $filesystem->remove($temporaryPath);
+                } catch (\Throwable) {
+                }
             }
 
             throw $exception;

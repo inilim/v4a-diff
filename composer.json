@@ -27,7 +27,8 @@
     },
     "require": {
         "php": ">=8.4",
-        "inilim/tools": "^0.1"
+        "inilim/tools": "^0.1",
+        "symfony/filesystem": "^8.2"
     },
     "require-dev": {
         "phpunit/phpunit": "^9.6",
