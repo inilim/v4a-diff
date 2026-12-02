@@ -26,7 +26,8 @@ final class FilePatcher
         string $path,
         string $diffText,
         ApplyMode $mode,
-        ?string $targetPath
+        ?string $targetPath,
+        bool $dryRun = false
     ): FileApplyResult {
         $filesystem = new Filesystem();
 
@@ -38,9 +39,12 @@ final class FilePatcher
             self::assertDirectoryExists($path);
 
             $result = V4A::apply('', $diffText, ApplyMode::CREATE);
-            AtomicFileWriter::write($path, $result->text, null);
 
-            return new FileApplyResult($result, $path, $path, true, false);
+            if (!$dryRun) {
+                AtomicFileWriter::write($path, $result->text, null);
+            }
+
+            return new FileApplyResult($result, $path, $path, true, false, $dryRun);
         }
 
         if (!FS::isFile($path)) {
@@ -58,17 +62,19 @@ final class FilePatcher
         if (ApplyMode::DELETE === $mode) {
             $result = V4A::apply($sourceText, $diffText, ApplyMode::DELETE);
 
-            try {
-                $filesystem->remove($path);
-            } catch (\Throwable $exception) {
-                throw new \RuntimeException(
-                    \sprintf('unable to delete file: %s', $path),
-                    0,
-                    $exception
-                );
+            if (!$dryRun) {
+                try {
+                    $filesystem->remove($path);
+                } catch (\Throwable $exception) {
+                    throw new \RuntimeException(
+                        \sprintf('unable to delete file: %s', $path),
+                        0,
+                        $exception
+                    );
+                }
             }
 
-            return new FileApplyResult($result, $path, null, false, true);
+            return new FileApplyResult($result, $path, null, false, true, $dryRun);
         }
 
         if (ApplyMode::MOVE === $mode) {
@@ -85,9 +91,15 @@ final class FilePatcher
             $result = V4A::apply($sourceText, $diffText, ApplyMode::MOVE);
 
             if ($path === $resolvedTarget) {
-                $written = self::writeIfChanged($path, $result->text, $sourceText, $fileMode);
+                $written = self::writeIfChanged(
+                    $path,
+                    $result->text,
+                    $sourceText,
+                    $fileMode,
+                    $dryRun
+                );
 
-                return new FileApplyResult($result, $path, $path, $written, false);
+                return new FileApplyResult($result, $path, $path, $written, false, $dryRun);
             }
 
             if ($filesystem->exists($resolvedTarget)) {
@@ -97,32 +109,41 @@ final class FilePatcher
             }
 
             self::assertDirectoryExists($resolvedTarget);
-            AtomicFileWriter::write($resolvedTarget, $result->text, $fileMode);
 
-            try {
-                $filesystem->remove($path);
-            } catch (\Throwable $exception) {
-                if (FS::isFile($resolvedTarget)) {
-                    try {
-                        $filesystem->remove($resolvedTarget);
-                    } catch (\Throwable) {
+            if (!$dryRun) {
+                AtomicFileWriter::write($resolvedTarget, $result->text, $fileMode);
+
+                try {
+                    $filesystem->remove($path);
+                } catch (\Throwable $exception) {
+                    if (FS::isFile($resolvedTarget)) {
+                        try {
+                            $filesystem->remove($resolvedTarget);
+                        } catch (\Throwable) {
+                        }
                     }
-                }
 
-                throw new \RuntimeException(
-                    \sprintf('unable to delete source file: %s', $path),
-                    0,
-                    $exception
-                );
+                    throw new \RuntimeException(
+                        \sprintf('unable to delete source file: %s', $path),
+                        0,
+                        $exception
+                    );
+                }
             }
 
-            return new FileApplyResult($result, $path, $resolvedTarget, true, false);
+            return new FileApplyResult($result, $path, $resolvedTarget, true, false, $dryRun);
         }
 
         $result = V4A::apply($sourceText, $diffText, ApplyMode::UPDATE);
-        $written = self::writeIfChanged($path, $result->text, $sourceText, $fileMode);
+        $written = self::writeIfChanged(
+            $path,
+            $result->text,
+            $sourceText,
+            $fileMode,
+            $dryRun
+        );
 
-        return new FileApplyResult($result, $path, $path, $written, false);
+        return new FileApplyResult($result, $path, $path, $written, false, $dryRun);
     }
 
     private static function assertDirectoryExists(string $path): void
@@ -169,14 +190,18 @@ final class FilePatcher
         string $path,
         string $text,
         string $sourceText,
-        ?int $mode
+        ?int $mode,
+        bool $dryRun
     ): bool {
         if ($text === $sourceText) {
             return false;
         }
 
         self::assertDirectoryExists($path);
-        AtomicFileWriter::write($path, $text, $mode);
+
+        if (!$dryRun) {
+            AtomicFileWriter::write($path, $text, $mode);
+        }
 
         return true;
     }

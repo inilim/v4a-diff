@@ -16,7 +16,8 @@ final class MultiFileApplyResult
     public function __construct(
         public readonly array $files,
         public readonly string $diff,
-        public readonly string $basePath
+        public readonly string $basePath,
+        public readonly bool $dryRun = false
     ) {
     }
 
@@ -33,11 +34,13 @@ final class MultiFileApplyResult
                     'targetPath' => $file->targetPath,
                     'written' => $file->written,
                     'deleted' => $file->deleted,
+                    'dryRun' => $file->dryRun,
                 ],
                 $this->files
             ),
             'diff' => $this->diff,
             'basePath' => $this->basePath,
+            'dryRun' => $this->dryRun,
         ];
     }
 }

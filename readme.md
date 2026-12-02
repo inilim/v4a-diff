@@ -24,6 +24,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 - [Public API](#public-api)
 - [Diff Generation](#diff-generation)
 - [Working with Files](#working-with-files)
+- [Dry-run and Preview](#dry-run-and-preview)
 - [Multi-file Patches](#multi-file-patches)
 - [Results](#results)
 - [Diff Refinement](#diff-refinement)
@@ -37,6 +38,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 ## Features
 
 - **Context-aware application.** Source lines are matched by context, not just by line number.
+- **Dry-run previews.** Compute file changes without writing, deleting, moving, or creating directories.
 - **Readable format.** The `+`, `-`, and `@@` anchors are human-readable.
 - **Create, update, delete, move.** String API and file API with atomic writes.
 - **Multi-file transactions.** Route patches with `*** Add File`, `*** Delete File`, `*** Update File`, and `*** Move to` headers and roll back on failure.
@@ -266,36 +268,66 @@ public static function applyFile(
     string $path,
     string $diffText,
     ApplyMode|string $mode = ApplyMode::UPDATE,
+    ?string $targetPath = null,
+    bool $dryRun = false
+): FileApplyResult
+~~~
+
+Applies a patch to a file. For `CREATE`, the `$path` parameter is the file to create. For `MOVE`, `$targetPath` specifies the new location. When `$dryRun` is `true`, the result is computed without writing, deleting, moving, or creating directories. Use `V4A::previewFile()` as a shortcut.
+
+### `V4A::applyToFile()`
+
+Alias of `V4A::applyFile()`. It accepts the same `$dryRun` parameter.
+
+### `V4A::previewFile()`
+
+~~~php
+public static function previewFile(
+    string $path,
+    string $diffText,
+    ApplyMode|string $mode = ApplyMode::UPDATE,
     ?string $targetPath = null
 ): FileApplyResult
 ~~~
 
-Applies a patch to a file. For `CREATE`, the `$path` parameter is the file to create. For `MOVE`, `$targetPath` specifies the new location.
-
-### `V4A::applyToFile()`
-
-Alias of `V4A::applyFile()`.
+Shortcut for `V4A::applyFile($path, $diffText, $mode, $targetPath, true)`.
 
 ### `V4A::applyFiles()`
 
 ~~~php
 public static function applyFiles(
     string $diffText,
-    string $basePath = '.'
+    string $basePath = '.',
+    bool $dryRun = false
 ): MultiFileApplyResult
 ~~~
 
 Applies a routed multi-file patch. File operations are selected by `*** Add File:`, `*** Delete File:`, and `*** Update File:`. An `*** Update File:` section may contain `*** Move to:` to move the updated file. Relative paths are resolved against `$basePath`.
 
-All operations are prepared in memory first. The resulting file set is committed as a single best-effort transaction with rollback on failure.
+All operations are prepared in memory first. The resulting file set is committed as a single best-effort transaction with rollback on failure. When `$dryRun` is `true`, the commit phase is skipped entirely.
 
 ### `V4A::applyPatch()`
 
-Alias of `V4A::applyFiles()`.
+Alias of `V4A::applyFiles()`. It accepts the same `$dryRun` parameter.
 
 ### `V4A::applyMultiFile()`
 
-Alias of `V4A::applyFiles()`.
+Alias of `V4A::applyFiles()`. It accepts the same `$dryRun` parameter.
+
+### `V4A::previewFiles()`
+
+~~~php
+public static function previewFiles(
+    string $diffText,
+    string $basePath = '.'
+): MultiFileApplyResult
+~~~
+
+Shortcut for `V4A::applyFiles($diffText, $basePath, true)`.
+
+### `V4A::previewPatch()` and `V4A::previewMultiFile()`
+
+Aliases of `V4A::previewFiles()`.
 
 ### `V4A::refine()`
 
@@ -391,12 +423,59 @@ The third parameter sets the path in the `*** Update File:` header. If omitted, 
 
 Result flags:
 
-- `written` — `true` if the file was written or overwritten.
-- `written` — `false` for `UPDATE` with no changes and for `MOVE` to the same path with no changes.
-- `deleted` — `true` only for `ApplyMode::DELETE`.
+- `written` — `true` if the file was written or overwritten, or would be written in dry-run mode.
+- `written` — `false` for `UPDATE` with no changes, for a no-op `MOVE` to the same path, and when a preview has no content changes.
+- `deleted` — `true` for `ApplyMode::DELETE`, or would be deleted in dry-run mode.
+- `dryRun` — `true` when no filesystem changes were made.
 - With `MOVE`, the source file is deleted, but `deleted` remains `false`: `targetPath` indicates the move.
 
-For multi-file patches, use `V4A::applyFiles()` or its aliases. See the next section.
+For multi-file patches, use `V4A::applyFiles()` or its aliases. See the next sections.
+
+---
+
+## Dry-run and Preview
+
+Dry-run mode validates a patch and returns the resulting text, structured diff, and planned file operations without changing the filesystem.
+
+~~~php
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$preview = V4A::previewFile(
+    __DIR__ . '/src/Example.php',
+    $diff,
+    ApplyMode::UPDATE
+);
+
+echo $preview->result->text; // resulting text
+$preview->written;           // true when the patch would change the file
+$preview->dryRun;            // true
+~~~
+
+The same behavior is available through the `$dryRun` parameter:
+
+~~~php
+$preview = V4A::applyFile(
+    __DIR__ . '/src/Example.php',
+    $diff,
+    ApplyMode::UPDATE,
+    dryRun: true
+);
+~~~
+
+For routed multi-file patches, use `V4A::previewFiles()`:
+
+~~~php
+$preview = V4A::previewFiles($patch, __DIR__);
+
+$preview->files;  // list<FileApplyResult> with planned operations
+$preview->dryRun; // true
+~~~
+
+Dry-run does not write files, delete files, move files, or create missing directories. Source files are still read, patches are still parsed, and in-memory operations are still validated. `written` and `deleted` describe the operations that would have been performed.
+
+> [!NOTE]
+> Dry-run does not execute the final multi-file commit. Commit-time failures such as permission changes, concurrent modifications, or unavailable filesystems are outside the preview.
 
 ---
 
@@ -443,6 +522,7 @@ $result->basePath; // resolved base path
 - Relative paths are resolved against `$basePath`; absolute paths are preserved.
 - `*** Begin Patch` and `*** End Patch` are optional wrappers.
 - Missing destination directories are created automatically during the commit phase.
+- Pass `$dryRun = true` or use `V4A::previewFiles()` to prepare the same operations without committing them.
 
 All operations are prepared in memory first. The final file set is committed as a single best-effort transaction. If validation, content application, or commit fails, files already changed during the commit are restored and newly created files are removed.
 
@@ -531,6 +611,7 @@ $result->sourcePath; // source path
 $result->targetPath; // target path or null
 $result->written;    // bool
 $result->deleted;    // bool
+$result->dryRun;     // bool
 ~~~
 
 ### `MultiFileApplyResult`
@@ -541,9 +622,10 @@ use Inilim\V4A\Types\MultiFileApplyResult;
 $result->files;    // list<FileApplyResult>
 $result->diff;     // original patch text
 $result->basePath; // resolved base path
+$result->dryRun;   // bool
 ~~~
 
-The `toArray()` method returns the structured result of every routed file operation.
+The `toArray()` method returns the structured result of every routed file operation, including the per-file and top-level `dryRun` flags.
 
 ---
 
@@ -648,6 +730,7 @@ try {
 - If a commit step fails, changed files are restored and newly created files are removed.
 - For single-file operations, the destination directory must already exist.
 - For multi-file operations, missing destination directories are created automatically during the commit phase.
+- Dry-run skips the write, delete, move, and directory creation phases entirely.
 - The library does not try to guess the project structure.
 - There is no built-in file locking. Use external synchronization for concurrent changes.
 
@@ -663,6 +746,7 @@ try {
 - In `DELETE` mode, the diff content is ignored.
 - The service line `\ No newline at end of file` is accepted for compatibility and ignored.
 - There is no built-in file locking.
+- Dry-run validates parsing and in-memory operations, but it does not perform the final filesystem commit. Commit-time failures such as permission changes or concurrent modifications are not detected by a preview.
 - Fuzzy matching does not replace business validation of the result. Use sufficient context for repeated sections.
 
 ---

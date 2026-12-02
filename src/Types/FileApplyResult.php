@@ -15,7 +15,8 @@ final class FileApplyResult
         public readonly string $sourcePath,
         public readonly ?string $targetPath,
         public readonly bool $written,
-        public readonly bool $deleted
+        public readonly bool $deleted,
+        public readonly bool $dryRun = false
     ) {
     }
 }

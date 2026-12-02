@@ -32,8 +32,11 @@ final class MultiFilePatcher
     {
     }
 
-    public static function apply(string $diffText, string $basePath): MultiFileApplyResult
-    {
+    public static function apply(
+        string $diffText,
+        string $basePath,
+        bool $dryRun = false
+    ): MultiFileApplyResult {
         $resolvedBasePath = self::resolveBasePath($basePath);
         $operations = self::parseOperations($diffText, $resolvedBasePath);
         $virtualFileSystem = new VirtualFileSystem();
@@ -52,7 +55,7 @@ final class MultiFilePatcher
 
                 $result = V4A::apply('', $operation['diffText'], ApplyMode::CREATE);
                 $virtualFileSystem->write($path, $result->text, null);
-                $fileResults[] = new FileApplyResult($result, $path, $path, true, false);
+                $fileResults[] = new FileApplyResult($result, $path, $path, true, false, $dryRun);
 
                 continue;
             }
@@ -66,7 +69,7 @@ final class MultiFilePatcher
 
                 $result = V4A::apply($state['content'], $operation['diffText'], ApplyMode::DELETE);
                 $virtualFileSystem->remove($path);
-                $fileResults[] = new FileApplyResult($result, $path, null, false, true);
+                $fileResults[] = new FileApplyResult($result, $path, null, false, true, $dryRun);
 
                 continue;
             }
@@ -83,7 +86,7 @@ final class MultiFilePatcher
             if ($targetPath === $path) {
                 $written = $result->text !== $state['content'];
                 $virtualFileSystem->write($path, $result->text, $state['mode']);
-                $fileResults[] = new FileApplyResult($result, $path, $path, $written, false);
+                $fileResults[] = new FileApplyResult($result, $path, $path, $written, false, $dryRun);
 
                 continue;
             }
@@ -98,12 +101,14 @@ final class MultiFilePatcher
 
             $virtualFileSystem->remove($path);
             $virtualFileSystem->write($targetPath, $result->text, $state['mode']);
-            $fileResults[] = new FileApplyResult($result, $path, $targetPath, true, false);
+            $fileResults[] = new FileApplyResult($result, $path, $targetPath, true, false, $dryRun);
         }
 
-        self::commit($virtualFileSystem);
+        if (!$dryRun) {
+            self::commit($virtualFileSystem);
+        }
 
-        return new MultiFileApplyResult($fileResults, $diffText, $resolvedBasePath);
+        return new MultiFileApplyResult($fileResults, $diffText, $resolvedBasePath, $dryRun);
     }
 
     /**

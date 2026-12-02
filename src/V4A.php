@@ -142,13 +142,15 @@ final class V4A
         string $path,
         string $diffText,
         ApplyMode|string $mode = ApplyMode::UPDATE,
-        ?string $targetPath = null
+        ?string $targetPath = null,
+        bool $dryRun = false
     ): FileApplyResult {
         return FilePatcher::apply(
             $path,
             $diffText,
             ApplyMode::fromInput($mode),
-            $targetPath
+            $targetPath,
+            $dryRun
         );
     }
 
@@ -156,30 +158,64 @@ final class V4A
         string $path,
         string $diffText,
         ApplyMode|string $mode = ApplyMode::UPDATE,
+        ?string $targetPath = null,
+        bool $dryRun = false
+    ): FileApplyResult {
+        return self::applyFile($path, $diffText, $mode, $targetPath, $dryRun);
+    }
+
+    public static function previewFile(
+        string $path,
+        string $diffText,
+        ApplyMode|string $mode = ApplyMode::UPDATE,
         ?string $targetPath = null
     ): FileApplyResult {
-        return self::applyFile($path, $diffText, $mode, $targetPath);
+        return self::applyFile($path, $diffText, $mode, $targetPath, true);
     }
 
     public static function applyFiles(
         string $diffText,
-        string $basePath = '.'
+        string $basePath = '.',
+        bool $dryRun = false
     ): MultiFileApplyResult {
-        return MultiFilePatcher::apply($diffText, $basePath);
+        return MultiFilePatcher::apply($diffText, $basePath, $dryRun);
     }
 
     public static function applyPatch(
         string $diffText,
-        string $basePath = '.'
+        string $basePath = '.',
+        bool $dryRun = false
     ): MultiFileApplyResult {
-        return self::applyFiles($diffText, $basePath);
+        return self::applyFiles($diffText, $basePath, $dryRun);
     }
 
     public static function applyMultiFile(
         string $diffText,
+        string $basePath = '.',
+        bool $dryRun = false
+    ): MultiFileApplyResult {
+        return self::applyFiles($diffText, $basePath, $dryRun);
+    }
+
+    public static function previewFiles(
+        string $diffText,
         string $basePath = '.'
     ): MultiFileApplyResult {
-        return self::applyFiles($diffText, $basePath);
+        return self::applyFiles($diffText, $basePath, true);
+    }
+
+    public static function previewPatch(
+        string $diffText,
+        string $basePath = '.'
+    ): MultiFileApplyResult {
+        return self::previewFiles($diffText, $basePath);
+    }
+
+    public static function previewMultiFile(
+        string $diffText,
+        string $basePath = '.'
+    ): MultiFileApplyResult {
+        return self::previewFiles($diffText, $basePath);
     }
 
     /**
