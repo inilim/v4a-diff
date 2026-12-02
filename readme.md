@@ -2,9 +2,9 @@
 
 # V4A Diff
 
-**Аппликатор контекстных diff-патчей для PHP**
+**Context-anchored diff patch applicator for PHP**
 
-Применяйте читаемые патчи к строкам и файлам, получайте структурированный diff и безопасно выполняйте операции create, update, delete и move.
+Apply readable patches to strings and files, get structured diffs, and safely perform create, update, delete, and move operations.
 
 [![PHP >= 8.4](https://img.shields.io/badge/PHP-%3E%3D8.4-777BB4?logo=php&logoColor=white)](https://www.php.net/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](https://opensource.org/licenses/MIT)
@@ -13,50 +13,49 @@
 
 ---
 
-## Содержание
+## Table of Contents
 
-- [Возможности](#возможности)
-- [Требования](#требования)
-- [Установка](#установка)
-- [Быстрый старт](#быстрый-старт)
-- [Формат V4A](#формат-v4a)
-- [Режимы](#режимы)
-- [Публичный API](#публичный-api)
-- [Генерация diff](#генерация-diff)
-- [Работа с файлами](#работа-с-файлами)
-- [Результаты](#результаты)
-- [Уточнение diff](#уточнение-diff)
-- [Нечёткое сопоставление](#нечёткое-сопоставление)
-- [Ошибки и безопасность](#ошибки-и-безопасность)
-- [Ограничения](#ограничения)
-- [Разработка](#разработка)
-- [Лицензия](#лицензия)
-
----
-
-## Возможности
-
-- **Контекстное применение.** Строки исходника сопоставляются по контексту, а не только по номеру строки.
-- **Понятный формат.** Префиксы `+`, `-`, ` ` и якоря `@@` визуально читаются человеком.
-- **Create, update, delete, move.** Строковый API и файловый API с атомарной записью.
-- **Генерация diff.** Строит V4A-патч по двум строкам или файлам.
-- **Нечёткое сопоставление.** Аккуратно переживает различия в пробелах, Unicode-кавычках, тире и неразрывных пробелах.
-- **Структурированный результат.** Получайте итоговый текст и список строк с номерами `oldLine` и `newLine`.
-- **Refiner.** Разбивайте замены на внутристрочные сегменты для подсветки изменений.
-- **PHP 8.4+.** Современный строгий код, readonly value objects и enum `ApplyMode`.
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [V4A Format](#v4a-format)
+- [Modes](#modes)
+- [Public API](#public-api)
+- [Diff Generation](#diff-generation)
+- [Working with Files](#working-with-files)
+- [Results](#results)
+- [Diff Refinement](#diff-refinement)
+- [Fuzzy Matching](#fuzzy-matching)
+- [Errors and Safety](#errors-and-safety)
+- [Limitations](#limitations)
+- [License](#license)
 
 ---
 
-## Требования
+## Features
 
-- PHP 8.4 или выше.
+- **Context-aware application.** Source lines are matched by context, not just by line number.
+- **Readable format.** The `+`, `-`, and `@@` anchors are human-readable.
+- **Create, update, delete, move.** String API and file API with atomic writes.
+- **Diff generation.** Builds a V4A patch from two strings or files.
+- **Fuzzy matching.** Tolerates differences in whitespace, Unicode quotes, dashes, and non-breaking spaces.
+- **Structured result.** Get the resulting text and a list of lines with `oldLine` and `newLine` numbers.
+- **Refiner.** Split replacements into intra-line segments for change highlighting.
+- **PHP 8.4+.** Modern strict code, readonly value objects, and the `ApplyMode` enum.
+
+---
+
+## Requirements
+
+- PHP 8.4 or higher.
 - Composer.
-- Для расширенной Unicode-нормализации желательно расширение `intl` с классом `Normalizer`. Без него библиотека продолжает работать.
-- Для файловых операций исходный файл должен существовать, а каталог назначения должен быть доступен для записи. Недостающие каталоги назначения создаются автоматически.
+- For advanced Unicode normalization, the `intl` extension with the `Normalizer` class is recommended. The library continues to work without it.
+- For file operations, the source file must exist and the destination directory must be writable. Missing destination directories are created automatically.
 
 ---
 
-## Установка
+## Installation
 
 ~~~bash
 composer require inilim/v4a-diff
@@ -64,7 +63,7 @@ composer require inilim/v4a-diff
 
 ---
 
-## Быстрый старт
+## Quick Start
 
 ~~~php
 <?php
@@ -90,29 +89,29 @@ echo $result->text;
 // Hello, V4A!
 ~~~
 
-`$result->text` содержит итоговый текст, а `$result->diff` — подробный список строк изменений.
+`$result->text` contains the resulting text, and `$result->diff` contains a detailed list of change lines.
 
 ---
 
-## Формат V4A
+## V4A Format
 
-Патч состоит из одной или нескольких секций:
+A patch consists of one or more sections:
 
 ~~~text
-@@ <якорь>
-<префикс><содержимое>
+@@ <anchor>
+<prefix><content>
 ~~~
 
-Поддерживаются следующие префиксы:
+The following prefixes are supported:
 
-| Префикс | Значение | Участвует в поиске контекста |
+| Prefix | Meaning | Participates in context search |
 |---|---|---|
-| ` ` | Контекстная строка | Да |
-| `-` | Удаляемая строка | Да, как ожидаемое содержимое исходника |
-| `+` | Добавляемая строка | Нет |
-| Пустая строка | Пустая контекстная строка | Да |
+| ` ` | Context line | Yes |
+| `-` | Deleted line | Yes, as expected source content |
+| `+` | Added line | No |
+| Empty line | Empty context line | Yes |
 
-### Якоря и секции
+### Anchors and Sections
 
 ~~~diff
 @@ class Greeter
@@ -120,16 +119,16 @@ echo $result->text;
 +final class Greeter
 ~~~
 
-- `@@ <якорь>` находит опорную строку и применяет контекст начиная с найденной позиции.
-- `@@` без текста можно использовать как разделитель секций.
-- Первая секция может начинаться сразу с контекста, без якоря.
-- Для последующих секций используйте якорь или `@@`.
-- `*** End of File` после секции указывает, что контекст нужно искать ближе к концу файла.
-- Удаляемые строки входят в проверяемый контекст. Их содержимое должно совпасть с исходником с учётом допустимого fuzzy-сопоставления.
+- `@@ <anchor>` finds the reference line and applies context starting from the matched position.
+- `@@` without text can be used as a section separator.
+- The first section may start directly with context, without an anchor.
+- For subsequent sections, use an anchor or `@@`.
+- `*** End of File` after a section indicates that the context should be searched closer to the end of the file.
+- Deleted lines are part of the checked context. Their content must match the source, subject to allowed fuzzy matching.
 
-### Envelope-строки
+### Envelope Lines
 
-Обёртки и заголовки совместимости распознаются и отбрасываются при разборе:
+Compatibility wrappers and headers are recognized and discarded during parsing:
 
 ~~~diff
 *** Begin Patch
@@ -140,7 +139,7 @@ echo $result->text;
 *** End Patch
 ~~~
 
-Поддерживаются строки:
+The following lines are supported:
 
 - `*** Begin Patch`
 - `*** End Patch`
@@ -153,18 +152,18 @@ echo $result->text;
 - `\ No newline at end of file`
 
 > [!IMPORTANT]
-> Заголовки `*** Add File`, `*** Delete File` и `*** Update File` не выполняют автоматическую маршрутизацию по нескольким файлам. Один вызов применяет патч к одному источнику. Для multi-file patch пройдите по файлам самостоятельно и вызовите `V4A::applyFile()` для каждого файла.
+> The `*** Add File`, `*** Delete File`, and `*** Update File` headers do not perform automatic routing across multiple files. One call applies a patch to one source. For multi-file patches, iterate over the files yourself and call `V4A::applyFile()` for each file.
 
 ---
 
-## Режимы
+## Modes
 
-| Режим | Строковое значение | Строковый API | Файловый API |
+| Mode | String value | String API | File API |
 |---|---|---|---|
-| `ApplyMode::UPDATE` | `update` | Применяет патч и возвращает обновлённый текст. | Требует существующий файл; записывает только при изменениях. |
-| `ApplyMode::CREATE` | `create` | Разбирает патч из строк с префиксом `+` и создаёт текст с нуля. | Ошибка, если файл уже существует; создаёт новый файл. |
-| `ApplyMode::DELETE` | `delete` | Возвращает пустой текст и diff из удалённых строк. | Удаляет существующий файл. |
-| `ApplyMode::MOVE` | `move` | Обрабатывается как `UPDATE` на строковом уровне. | Перемещает файл, при необходимости применяя изменения. |
+| `ApplyMode::UPDATE` | `update` | Applies the patch and returns the updated text. | Requires an existing file; writes only if there are changes. |
+| `ApplyMode::CREATE` | `create` | Parses the patch from lines prefixed with `+` and creates text from scratch. | Error if the file already exists; creates a new file. |
+| `ApplyMode::DELETE` | `delete` | Returns empty text and a diff of deleted lines. | Deletes an existing file. |
+| `ApplyMode::MOVE` | `move` | Handled as `UPDATE` at the string level. | Moves the file, applying changes if necessary. |
 
 ### UPDATE
 
@@ -191,7 +190,7 @@ DIFF,
 ~~~
 
 > [!NOTE]
-> Все содержательные строки create-патча должны начинаться с `+`. Недостающие каталоги назначения создаются автоматически.
+> All meaningful lines of a create patch must start with `+`. Missing destination directories are created automatically.
 
 ### DELETE
 
@@ -205,11 +204,11 @@ $result = V4A::applyFile(
 $result->deleted; // true
 ~~~
 
-В режиме `DELETE` содержимое diff не используется: удаляется весь исходный файл.
+In `DELETE` mode, the diff content is ignored: the entire source file is deleted.
 
 ### MOVE
 
-Чистое перемещение через параметр `targetPath`:
+Pure move via the `targetPath` parameter:
 
 ~~~php
 $result = V4A::applyFile(
@@ -220,7 +219,7 @@ $result = V4A::applyFile(
 );
 ~~~
 
-Перемещение с изменениями и указанием цели через `*** Move to:`:
+Move with changes and target specified via `*** Move to:`:
 
 ~~~php
 $result = V4A::applyFile(
@@ -235,11 +234,11 @@ DIFF,
 );
 ~~~
 
-Если передан `targetPath`, он имеет приоритет над `*** Move to:`. Если цель не указана ни там, ни там, выбрасывается `RuntimeException`.
+If `targetPath` is provided, it takes precedence over `*** Move to:`. If the target is not specified in either place, a `RuntimeException` is thrown.
 
 ---
 
-## Публичный API
+## Public API
 
 ### `V4A::apply()`
 
@@ -251,11 +250,11 @@ public static function apply(
 ): ApplyDiffResult
 ~~~
 
-Применяет патч к строке. Значения `null` трактуются как пустые строки. Режим можно передать enum-значением или строкой: `update`, `create`, `delete`, `move`.
+Applies a patch to a string. `null` values are treated as empty strings. The mode can be passed as an enum value or a string: `update`, `create`, `delete`, `move`.
 
 ### `V4A::applyString()`
 
-Алиас `V4A::apply()`.
+Alias of `V4A::apply()`.
 
 ### `V4A::applyFile()`
 
@@ -268,11 +267,11 @@ public static function applyFile(
 ): FileApplyResult
 ~~~
 
-Применяет патч к файлу. Для `CREATE` параметр `$path` — создаваемый файл. Для `MOVE` `$targetPath` задаёт новое расположение.
+Applies a patch to a file. For `CREATE`, the `$path` parameter is the file to create. For `MOVE`, `$targetPath` specifies the new location.
 
 ### `V4A::applyToFile()`
 
-Алиас `V4A::applyFile()`.
+Alias of `V4A::applyFile()`.
 
 ### `V4A::refine()`
 
@@ -280,7 +279,7 @@ public static function applyFile(
 public static function refine(mixed $diffLines): array
 ~~~
 
-Принимает массив `DiffLine` и возвращает новый массив `DiffLine` с заполненными сегментами `segments` для парных замен. Если передан не массив, возвращается пустой массив.
+Accepts an array of `DiffLine` and returns a new array of `DiffLine` with populated `segments` for paired replacements. If a non-array is passed, an empty array is returned.
 
 ### `V4A::generate()`
 
@@ -292,11 +291,11 @@ public static function generate(
 ): string
 ~~~
 
-Строит V4A-патч, который преобразует `$sourceText` в `$targetText`. Значения `null` трактуются как пустые строки. Если тексты совпадают, возвращается пустая строка.
+Builds a V4A patch that transforms `$sourceText` into `$targetText`. `null` values are treated as empty strings. If the texts are equal, an empty string is returned.
 
 ### `V4A::generateString()`
 
-Алиас `V4A::generate()`.
+Alias of `V4A::generate()`.
 
 ### `V4A::generateFile()`
 
@@ -309,9 +308,9 @@ public static function generateFile(
 ): string
 ~~~
 
-Читает два файла и возвращает V4A-патч с заголовком `*** Update File:`. Если `$filePath` не указан, в заголовке используется `$sourcePath`. Если содержимое файлов совпадает, возвращается пустая строка.
+Reads two files and returns a V4A patch with a `*** Update File:` header. If `$filePath` is not specified, `$sourcePath` is used in the header. If the file contents are equal, an empty string is returned.
 
-### Константы типов строк
+### Line Type Constants
 
 ~~~php
 use Inilim\V4A\DiffLineType;
@@ -323,9 +322,9 @@ DiffLineType::EQUAL;
 
 ---
 
-## Генерация diff
+## Diff Generation
 
-`V4A::generate()` строит V4A-патч по двум текстам. Патч можно передать в `V4A::apply()`.
+`V4A::generate()` builds a V4A patch from two texts. The patch can be passed to `V4A::apply()`.
 
 ~~~php
 $source = "Hello, world!\n";
@@ -336,7 +335,7 @@ $patch = V4A::generate($source, $target);
 echo $patch;
 ~~~
 
-Для файлов используйте `V4A::generateFile()`:
+For files, use `V4A::generateFile()`:
 
 ~~~php
 $patch = V4A::generateFile(
@@ -346,35 +345,35 @@ $patch = V4A::generateFile(
 );
 ~~~
 
-Третий параметр задаёт путь в заголовке `*** Update File:`. Если он не указан, используется исходный путь. Если тексты совпадают, возвращается пустая строка. Параметр `$contextLines` управляет количеством контекстных строк вокруг изменений и по умолчанию равен `3`.
+The third parameter sets the path in the `*** Update File:` header. If omitted, the source path is used. If the texts are equal, an empty string is returned. The `$contextLines` parameter controls the number of context lines around changes and defaults to `3`.
 
 ---
 
-## Работа с файлами
+## Working with Files
 
-`V4A::applyFile()` — безопасный адаптер для файловой системы.
+`V4A::applyFile()` is a safe filesystem adapter.
 
-- Для `UPDATE`, `DELETE` и `MOVE` исходный файл должен существовать.
-- Для `CREATE` файл не должен существовать.
-- Для `MOVE` целевой файл не должен существовать, если цель отличается от источника.
-- Если `MOVE` выполняется в тот же путь, изменение обрабатывается как обычный `UPDATE`.
-- Запись выполняется атомарно: временный файл создаётся в том же каталоге, затем выполняется `rename`.
-- При возможности используется `fsync`.
-- Режим прав существующего файла сохраняется для `UPDATE` и `MOVE`.
-- При создании нового файла права вычисляются через `0666 & ~umask()`.
-- При ошибке удаления исходника после перемещения библиотека пытается удалить уже созданную целевую копию.
-- Недостающие каталоги назначения создаются автоматически при записи.
+- For `UPDATE`, `DELETE`, and `MOVE`, the source file must exist.
+- For `CREATE`, the file must not exist.
+- For `MOVE`, the target file must not exist if the target differs from the source.
+- If `MOVE` is performed to the same path, the change is handled as a regular `UPDATE`.
+- Writing is atomic: a temporary file is created in the same directory, then `rename` is performed.
+- `fsync` is used when available.
+- The permission mode of an existing file is preserved for `UPDATE` and `MOVE`.
+- When creating a new file, permissions are computed as `0666 & ~umask()`.
+- If deleting the source after a move fails, the library attempts to delete the already-created target copy.
+- Missing destination directories are created automatically on write.
 
-Флаги результата:
+Result flags:
 
-- `written` — `true`, если файл был записан или перезаписан.
-- `written` — `false` для `UPDATE` без изменений и для `MOVE` в тот же путь без изменений.
-- `deleted` — `true` только для `ApplyMode::DELETE`.
-- При `MOVE` исходный файл удаляется, но `deleted` остаётся `false`: на перемещение указывает `targetPath`.
+- `written` — `true` if the file was written or overwritten.
+- `written` — `false` for `UPDATE` with no changes and for `MOVE` to the same path with no changes.
+- `deleted` — `true` only for `ApplyMode::DELETE`.
+- With `MOVE`, the source file is deleted, but `deleted` remains `false`: `targetPath` indicates the move.
 
 ---
 
-## Результаты
+## Results
 
 ### `ApplyDiffResult`
 
@@ -383,18 +382,18 @@ use Inilim\V4A\Types\ApplyDiffResult;
 
 $result = V4A::apply($source, $diff);
 
-$result->text;   // итоговый текст
+$result->text;   // resulting text
 $result->diff;   // list<DiffLine>
-$result->source; // исходный текст
+$result->source; // source text
 ~~~
 
-Метод `toArray()` возвращает массив:
+The `toArray()` method returns an array:
 
 ~~~php
 $array = $result->toArray();
 ~~~
 
-Пример структуры:
+Example structure:
 
 ~~~php
 [
@@ -428,11 +427,11 @@ $array = $result->toArray();
 ~~~php
 use Inilim\V4A\Types\DiffLine;
 
-$line->type;     // add, delete или equal
-$line->value;    // содержимое строки
-$line->oldLine;  // номер строки в источнике или null
-$line->newLine;  // номер строки в результате или null
-$line->segments; // null или list<CharSegment>
+$line->type;     // add, delete, or equal
+$line->value;    // line content
+$line->oldLine;  // source line number or null
+$line->newLine;  // result line number or null
+$line->segments; // null or list<CharSegment>
 ~~~
 
 ### `CharSegment`
@@ -440,8 +439,8 @@ $line->segments; // null или list<CharSegment>
 ~~~php
 use Inilim\V4A\Types\CharSegment;
 
-$segment->type;  // add, delete или equal
-$segment->value; // фрагмент строки
+$segment->type;  // add, delete, or equal
+$segment->value; // line fragment
 ~~~
 
 ### `FileApplyResult`
@@ -450,17 +449,17 @@ $segment->value; // фрагмент строки
 use Inilim\V4A\Types\FileApplyResult;
 
 $result->result;     // ApplyDiffResult
-$result->sourcePath; // исходный путь
-$result->targetPath; // целевой путь или null
+$result->sourcePath; // source path
+$result->targetPath; // target path or null
 $result->written;    // bool
 $result->deleted;    // bool
 ~~~
 
 ---
 
-## Уточнение diff
+## Diff Refinement
 
-Refiner разбивает последовательные блоки удалений и добавлений на внутристрочные сегменты. Это удобно для подсветки изменений в UI.
+The refiner splits consecutive blocks of deletions and additions into intra-line segments. This is useful for highlighting changes in a UI.
 
 ~~~php
 use Inilim\V4A\V4A;
@@ -479,52 +478,52 @@ foreach ($refined as $line) {
 }
 ~~~
 
-`refine()` не меняет итоговый текст. Он только дополняет `DiffLine` метаданными `segments`.
+`refine()` does not change the resulting text. It only augments `DiffLine` with `segments` metadata.
 
 ---
 
-## Нечёткое сопоставление
+## Fuzzy Matching
 
-Перед нечётким сопоставлением всегда проверяется точное совпадение.
+Exact matching is always checked before fuzzy matching.
 
-Для якорей используются стратегии:
+The following strategies are used for anchors:
 
-1. Точное совпадение.
-2. Обрезка пробелов по краям.
-3. Unicode-нормализация и замена типографических символов.
+1. Exact match.
+2. Trimming leading and trailing whitespace.
+3. Unicode normalization and typographic character replacement.
 
-Для контекста используются стратегии:
+The following strategies are used for context:
 
-1. Точное совпадение.
-2. Игнорирование пробелов в конце строки.
-3. Схлопывание повторяющихся пробелов.
-4. Обрезка пробелов по краям.
-5. Unicode-нормализация и замена типографических символов.
+1. Exact match.
+2. Ignoring trailing whitespace.
+3. Collapsing repeated whitespace.
+4. Trimming leading and trailing whitespace.
+5. Unicode normalization and typographic character replacement.
 
-Unicode-нормализация помогает сопоставить:
+Unicode normalization helps match:
 
-- разные виды дефисов и тире;
-- типографические кавычки;
-- многоточия;
-- неразрывные и узкие пробелы.
+- various hyphen and dash characters;
+- typographic quotes;
+- ellipses;
+- non-breaking and narrow spaces.
 
 > [!TIP]
-> Если в файле есть повторяющиеся строки, добавляйте больше окружающего контекста и делайте якорь уникальным. Неоднозначный точный якорь может привести к `DiffSyntaxException`.
+> If the file contains repeated lines, add more surrounding context and make the anchor unique. An ambiguous exact anchor may cause a `DiffSyntaxException`.
 
-Маркер `*** End of File` заставляет библиотеку сначала искать контекст ближе к концу файла, а затем использовать обычный поиск.
+The `*** End of File` marker makes the library search for context closer to the end of the file first, then fall back to normal search.
 
 ---
 
-## Ошибки и безопасность
+## Errors and Safety
 
-| Исключение | Когда возникает |
+| Exception | When it occurs |
 |---|---|
-| `DiffSyntaxException` | Неверный синтаксис патча, пустая секция, неизвестный маркер, несопоставленный контекст, неоднозначный точный якорь. |
-| `RuntimeException` | Файл не существует, файл уже существует, нет доступа к каталогу, не удалось создать временный файл, не удалось переместить или удалить файл. |
-| `RangeException` | Чанк выходит за границы источника или пересекается с уже применённым чанком. |
-| `ValueError` | В `ApplyMode::from()` передана неизвестная строковая константа режима. |
+| `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, ambiguous exact anchor. |
+| `RuntimeException` | File does not exist, file already exists, no access to directory, failed to create temporary file, failed to move or delete file. |
+| `RangeException` | Chunk is out of source bounds or overlaps with an already applied chunk. |
+| `ValueError` | An unknown mode string constant was passed to `ApplyMode::from()`. |
 
-`DiffSyntaxException` наследуется от `InvalidArgumentException`:
+`DiffSyntaxException` extends `InvalidArgumentException`:
 
 ~~~php
 use Inilim\V4A\Exception\DiffSyntaxException;
@@ -537,7 +536,7 @@ try {
 }
 ~~~
 
-Файловые ошибки обычно представлены `RuntimeException`:
+File errors are usually represented by `RuntimeException`:
 
 ~~~php
 use Inilim\V4A\ApplyMode;
@@ -550,28 +549,28 @@ try {
 }
 ~~~
 
-### Безопасность файловых операций
+### File Operation Safety
 
-- Изменения записываются через временный файл в том же каталоге.
-- Сначала выполняется запись и сброс буферов, затем замена через `rename`.
-- Для `MOVE` реализована попытка откатить целевую копию при ошибке удаления источника.
-- Библиотека создаёт недостающие каталоги назначения при записи, но не пытается угадать структуру проекта.
-- Встроенной блокировки файлов нет. При конкурентных изменениях используйте внешнюю синхронизацию.
-
----
-
-## Ограничения
-
-- Один вызов — один источник/document. Multi-file patch не разбивается автоматически.
-- `*** Update File`, `*** Add File` и `*** Delete File` являются совместимыми заголовками, но не выбирают файл за вас.
-- В режиме `DELETE` содержимое diff игнорируется.
-- Служебная строка `\ No newline at end of file` принимается для совместимости и игнорируется.
-- Недостающие каталоги назначения создаются автоматически при записи.
-- Встроенной файловой блокировки нет.
-- Fuzzy-сопоставление не заменяет бизнес-валидацию результата. Для повторяющихся участков используйте достаточный контекст.
+- Changes are written via a temporary file in the same directory.
+- Writing and buffer flushing are performed first, then replacement via `rename`.
+- For `MOVE`, an attempt is made to roll back the target copy if deleting the source fails.
+- The library creates missing destination directories on write, but does not try to guess the project structure.
+- There is no built-in file locking. Use external synchronization for concurrent changes.
 
 ---
 
-## Лицензия
+## Limitations
 
-Проект распространяется под лицензией [MIT](https://opensource.org/licenses/MIT).
+- One call — one source/document. Multi-file patches are not split automatically.
+- `*** Update File`, `*** Add File`, and `*** Delete File` are compatibility headers but do not select the file for you.
+- In `DELETE` mode, the diff content is ignored.
+- The service line `\ No newline at end of file` is accepted for compatibility and ignored.
+- Missing destination directories are created automatically on write.
+- There is no built-in file locking.
+- Fuzzy matching does not replace business validation of the result. Use sufficient context for repeated sections.
+
+---
+
+## License
+
+The project is distributed under the [MIT](https://opensource.org/licenses/MIT) license.
