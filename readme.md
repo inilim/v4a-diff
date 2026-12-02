@@ -318,7 +318,7 @@ public static function applyFiles(
 ): MultiFileApplyResult
 ~~~
 
-Applies a routed multi-file patch. File operations are selected by `*** Add File:`, `*** Delete File:`, and `*** Update File:`. An `*** Update File:` section may contain `*** Move to:` to move the updated file. Relative paths are resolved against `$basePath`.
+Applies a routed multi-file patch. File operations are selected by `*** Add File:`, `*** Delete File:`, and `*** Update File:`. An `*** Update File:` section may contain or be preceded by `*** Move to:` to move the updated file. Relative paths are resolved against `$basePath`.
 
 All operations are prepared in memory first. The resulting file set is committed as a single best-effort transaction with rollback on failure. When `$dryRun` is `true`, the commit phase is skipped entirely.
 
@@ -534,7 +534,8 @@ $result->basePath; // resolved base path
 - `*** Add File:` creates the file from `+` lines.
 - `*** Delete File:` removes the file. Its body is ignored.
 - `*** Update File:` applies the following hunks to an existing file.
-- `*** Move to:` moves the file updated by the current `*** Update File:` section. It must be inside an update section.
+- `*** Move to:` moves the file updated by the current `*** Update File:` section. The canonical position is directly after the `*** Update File:` header. For compatibility with patch producers that place the move marker first, a `*** Move to:` line immediately before an `*** Update File:` header is also accepted and applies to that following update section.
+- Empty separator lines between file sections are ignored. Use a `+` line to create an empty line inside an added file.
 - Relative paths are resolved against `$basePath`; absolute paths are preserved.
 - `*** Begin Patch` and `*** End Patch` are optional wrappers.
 - Missing destination directories are created automatically during the commit phase.
@@ -756,7 +757,7 @@ try {
 
 - `V4A::apply()`, `V4A::applyString()`, `V4A::applyFile()`, and `V4A::applyToFile()` apply one patch to one source. Use `V4A::applyFiles()` for automatic multi-file routing.
 - `*** Update File`, `*** Add File`, and `*** Delete File` route only in the multi-file API; in the single-source API they remain compatibility headers.
-- `*** Move to:` must be inside an `*** Update File:` section.
+- `*** Move to:` must be associated with an `*** Update File:` section. The canonical position is directly after the header; a preceding marker is accepted for compatibility.
 - Single-file operations do not create missing destination directories. Multi-file operations do.
 - Multi-file rollback is best effort and is not a substitute for an OS-level transaction or external locking.
 - In `DELETE` mode, the diff content is ignored.

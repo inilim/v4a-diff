@@ -78,6 +78,117 @@ DIFF;
         $this->assertFalse($result->files[3]->deleted);
     }
 
+    public function testAppliesRealisticMultiFilePatchWithBlankSeparatorsAndLeadingMoveMarker(): void
+    {
+        $this->write('src/app.js', \implode("\n", [
+            "import { init } from './core.js';",
+            "import { oldHelper } from './helpers.js';",
+            '',
+            'function main() {',
+            '    oldHelper();',
+            '    init();',
+            '}',
+        ]));
+        $this->write('src/legacy/deprecated.js', 'deprecated');
+        $this->write('src/config/settings.json', \implode("\n", [
+            '{',
+            '    "debug": true,',
+            '}',
+        ]));
+
+        $patch = <<<'DIFF'
+*** Begin Patch
+*** Add File: src/utils/logger.js
++// Новый файл: простой логгер
++export const log = (message) => {
++    console.log(`[LOG] ${message}`);
++};
+
+*** Update File: src/app.js
+@@ import { init } from './core.js';
+-import { oldHelper } from './helpers.js';
++import { newHelper } from './helpers.js';
++import { log } from './utils/logger.js';
+ 
+ function main() {
+-    oldHelper();
++    newHelper();
++    log('Application started');
+     init();
+ }
+
+*** Delete File: src/legacy/deprecated.js
+
+*** Move to: src/config/new_settings.json
+*** Update File: src/config/settings.json
+@@
+ {
+-    "debug": true,
++    "debug": false,
++    "logLevel": "info"
+ }
+*** End Patch
+DIFF;
+
+        $result = V4A::applyFiles($patch, $this->baseDir);
+
+        $this->assertCount(4, $result->files);
+        $this->assertSame(
+            \implode("\n", [
+                '// Новый файл: простой логгер',
+                'export const log = (message) => {',
+                '    console.log(`[LOG] ${message}`);',
+                '};',
+            ]),
+            \file_get_contents($this->path('src/utils/logger.js'))
+        );
+        $this->assertSame(
+            \implode("\n", [
+                "import { init } from './core.js';",
+                "import { newHelper } from './helpers.js';",
+                "import { log } from './utils/logger.js';",
+                '',
+                'function main() {',
+                '    newHelper();',
+                "    log('Application started');",
+                '    init();',
+                '}',
+            ]),
+            \file_get_contents($this->path('src/app.js'))
+        );
+        $this->assertFalse(\file_exists($this->path('src/legacy/deprecated.js')));
+        $this->assertFalse(\file_exists($this->path('src/config/settings.json')));
+        $this->assertSame(
+            \implode("\n", [
+                '{',
+                '    "debug": false,',
+                '    "logLevel": "info"',
+                '}',
+            ]),
+            \file_get_contents($this->path('src/config/new_settings.json'))
+        );
+
+        $this->assertSame($this->path('src/utils/logger.js'), $result->files[0]->sourcePath);
+        $this->assertTrue($result->files[0]->written);
+        $this->assertSame($this->path('src/app.js'), $result->files[1]->sourcePath);
+        $this->assertTrue($result->files[1]->written);
+        $this->assertSame($this->path('src/legacy/deprecated.js'), $result->files[2]->sourcePath);
+        $this->assertTrue($result->files[2]->deleted);
+        $this->assertFalse($result->files[2]->written);
+        $this->assertSame($this->path('src/config/settings.json'), $result->files[3]->sourcePath);
+        $this->assertSame($this->path('src/config/new_settings.json'), $result->files[3]->targetPath);
+        $this->assertTrue($result->files[3]->written);
+        $this->assertSame(
+            \implode("\n", [
+                '{',
+                '    "debug": false,',
+                '    "logLevel": "info"',
+                '}',
+            ]),
+            $result->files[3]->result->text
+        );
+    }
+
     public function testRelativePathsAndNestedDirectories(): void
     {
         $this->write('src/a.txt', 'a');
@@ -214,6 +325,23 @@ DIFF;
 *** Add File: a.txt
 +content
 *** Move to: b.txt
+DIFF;
+
+        $this->assertThrows(
+            DiffSyntaxException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            'move marker'
+        );
+    }
+
+    public function testMoveMarkerBeforeNonUpdateHeaderThrows(): void
+    {
+        $patch = <<<'DIFF'
+*** Add File: a.txt
++content
+*** Move to: b.txt
+*** Add File: c.txt
++content
 DIFF;
 
         $this->assertThrows(

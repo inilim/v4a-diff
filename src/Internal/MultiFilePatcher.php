@@ -120,6 +120,8 @@ final class MultiFilePatcher
         $operations = [];
         $lineCount = \count($lines);
         $lineIndex = 0;
+        $pendingMoveTarget = null;
+        $pendingMoveLine = null;
 
         while ($lineIndex < $lineCount) {
             $rawLine = $lines[$lineIndex];
@@ -130,6 +132,21 @@ final class MultiFilePatcher
                 || self::BEGIN_PATCH === $trimmedLine
                 || self::END_PATCH === $trimmedLine
             ) {
+                $lineIndex += 1;
+                continue;
+            }
+
+            if (\str_starts_with($trimmedLine, self::MOVE_TO_PREFIX)) {
+                $resolvedTarget = self::parseMoveTarget($trimmedLine, $lineIndex, $basePath);
+
+                if (null !== $pendingMoveTarget && $pendingMoveTarget !== $resolvedTarget) {
+                    throw new DiffSyntaxException(
+                        \sprintf('line %d conflicting move targets', $lineIndex + 1)
+                    );
+                }
+
+                $pendingMoveTarget = $resolvedTarget;
+                $pendingMoveLine = $lineIndex;
                 $lineIndex += 1;
                 continue;
             }
@@ -152,6 +169,23 @@ final class MultiFilePatcher
             $bodyLines = [];
             $targetPath = null;
 
+            if (null !== $pendingMoveTarget) {
+                if (ApplyMode::UPDATE !== $mode) {
+                    $moveLine = $pendingMoveLine ?? $lineIndex;
+
+                    throw new DiffSyntaxException(
+                        \sprintf(
+                            'line %d move marker is only allowed in update sections',
+                            $moveLine + 1
+                        )
+                    );
+                }
+
+                $targetPath = $pendingMoveTarget;
+                $pendingMoveTarget = null;
+                $pendingMoveLine = null;
+            }
+
             while ($lineIndex < $lineCount) {
                 $currentRawLine = $lines[$lineIndex];
                 $currentTrimmedLine = Text::trim($currentRawLine);
@@ -167,25 +201,16 @@ final class MultiFilePatcher
 
                 if (\str_starts_with($currentTrimmedLine, self::MOVE_TO_PREFIX)) {
                     if (ApplyMode::UPDATE !== $mode) {
-                        throw new DiffSyntaxException(
-                            \sprintf(
-                                'line %d move marker is only allowed in update sections',
-                                $lineIndex + 1
-                            )
-                        );
+                        // A move marker after a non-update section may belong to the
+                        // next update section. Leave it for the outer parser.
+                        break;
                     }
 
-                    $target = Text::trim(
-                        \substr($currentTrimmedLine, \strlen(self::MOVE_TO_PREFIX))
+                    $resolvedTarget = self::parseMoveTarget(
+                        $currentTrimmedLine,
+                        $lineIndex,
+                        $basePath
                     );
-
-                    if ('' === $target) {
-                        throw new DiffSyntaxException(
-                            \sprintf('line %d move target path is missing', $lineIndex + 1)
-                        );
-                    }
-
-                    $resolvedTarget = self::resolvePath($basePath, $target);
 
                     if (null !== $targetPath && $targetPath !== $resolvedTarget) {
                         throw new DiffSyntaxException(
@@ -202,12 +227,27 @@ final class MultiFilePatcher
                 $lineIndex += 1;
             }
 
+            while ([] !== $bodyLines && '' === $bodyLines[\count($bodyLines) - 1]) {
+                \array_pop($bodyLines);
+            }
+
             $operations[] = [
                 'mode' => $mode,
                 'path' => $path,
                 'targetPath' => $targetPath,
                 'diffText' => \implode("\n", $bodyLines),
             ];
+        }
+
+        if (null !== $pendingMoveTarget) {
+            $moveLine = $pendingMoveLine ?? 0;
+
+            throw new DiffSyntaxException(
+                \sprintf(
+                    'line %d move marker is only allowed in update sections',
+                    $moveLine + 1
+                )
+            );
         }
 
         return $operations;
@@ -266,6 +306,24 @@ final class MultiFilePatcher
         }
 
         return ['mode' => $mode, 'path' => $path];
+    }
+
+    private static function parseMoveTarget(
+        string $trimmedLine,
+        int $lineIndex,
+        string $basePath
+    ): string {
+        $target = Text::trim(
+            \substr($trimmedLine, \strlen(self::MOVE_TO_PREFIX))
+        );
+
+        if ('' === $target) {
+            throw new DiffSyntaxException(
+                \sprintf('line %d move target path is missing', $lineIndex + 1)
+            );
+        }
+
+        return self::resolvePath($basePath, $target);
     }
 
     private static function resolveBasePath(string $basePath): string
