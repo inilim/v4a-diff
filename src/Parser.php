@@ -94,52 +94,59 @@ final class Parser
         $sourceOffset = 0;
 
         while (!self::isDone($state, true)) {
-            $anchorText = self::consumePrefix($state, '@@ ');
-            $currentLine = $state->lines[$state->currentIndex] ?? null;
-            $hasBareAnchor = '' === $anchorText && '@@' === $currentLine;
+            [$anchors, $anchorCount] = self::readAnchors($state);
 
-            if ($hasBareAnchor) {
-                $state->currentIndex += 1;
-            }
-
-            if ('' === $anchorText && !$hasBareAnchor && 0 !== $sourceOffset) {
+            if (0 === $anchorCount && 0 !== $sourceOffset) {
                 throw new DiffSyntaxException(
                     \sprintf(
                         'line %d unexpected line "%s"',
                         $state->currentIndex + 1,
-                        $currentLine ?? ''
+                        $state->lines[$state->currentIndex] ?? ''
                     )
                 );
             }
 
-            if ('' !== Text::trim($anchorText)) {
-                $sourceOffset = Matcher::resolveAnchor(
+            $requireAnchorMatch = $anchorCount > 1;
+            $checkAmbiguity = $anchorCount <= 1;
+            $anchorCursor = $sourceOffset;
+            $contextStart = $sourceOffset;
+
+            foreach ($anchors as $anchorIndex => $anchorText) {
+                $resolution = Matcher::resolveAnchorMatch(
                     $anchorText,
                     $sourceLines,
-                    $sourceOffset,
-                    $state
+                    $anchorCursor,
+                    $state,
+                    $requireAnchorMatch,
+                    $anchorIndex > 0,
+                    $checkAmbiguity
                 );
+
+                $contextStart = $resolution['index'];
+                $anchorCursor = $resolution['matchedForward']
+                    ? $resolution['index'] + 1
+                    : $resolution['index'];
             }
 
             $hunkSection = self::readSection($state->lines, $state->currentIndex);
             $contextMatch = Matcher::findContext(
                 $sourceLines,
                 $hunkSection->contextLines,
-                $sourceOffset,
+                $contextStart,
                 $hunkSection->isEndOfFile
             );
 
             if (-1 === $contextMatch->matchedIndex) {
                 $errorLabel = $hunkSection->isEndOfFile ? 'EOF context' : 'context';
                 $expected = $hunkSection->contextLines[0] ?? '';
-                $actual = $sourceLines[$sourceOffset] ?? '(end of file)';
+                $actual = $sourceLines[$contextStart] ?? '(end of file)';
 
                 throw new DiffSyntaxException(
                     \sprintf(
                         'line %d unmatched %s at source line %d expected "%s" but found "%s"',
                         $state->currentIndex + 1,
                         $errorLabel,
-                        $sourceOffset + 1,
+                        $contextStart + 1,
                         $expected,
                         $actual
                     )
@@ -174,6 +181,42 @@ final class Parser
         }
 
         return '';
+    }
+
+    /**
+     * @return array{0: list<string>, 1: int}
+     */
+    private static function readAnchors(ParserState $state): array
+    {
+        $anchors = [];
+        $anchorCount = 0;
+
+        while (true) {
+            $startIndex = $state->currentIndex;
+            $anchorText = self::consumePrefix($state, '@@ ');
+            $consumed = $state->currentIndex !== $startIndex;
+
+            if (!$consumed) {
+                $currentLine = $state->lines[$state->currentIndex] ?? null;
+
+                if ('@@' === $currentLine) {
+                    $state->currentIndex += 1;
+                    $consumed = true;
+                }
+            }
+
+            if (!$consumed) {
+                break;
+            }
+
+            $anchorCount += 1;
+
+            if ('' !== Text::trim($anchorText)) {
+                $anchors[] = $anchorText;
+            }
+        }
+
+        return [$anchors, $anchorCount];
     }
 
     /**

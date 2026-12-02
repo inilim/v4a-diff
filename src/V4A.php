@@ -48,10 +48,9 @@ final class V4A
         ?string $diffText,
         ApplyMode|string $mode = ApplyMode::UPDATE
     ): ApplyDiffResult {
-        $sourceText = $sourceText ?? '';
+        $sourceText = Text::normalizeNewlines($sourceText ?? '');
         $diffText = $diffText ?? '';
         $mode = ApplyMode::fromInput($mode);
-        $sourceText = Text::normalizeNewlines($sourceText);
 
         if (ApplyMode::DELETE === $mode) {
             return self::buildResult(

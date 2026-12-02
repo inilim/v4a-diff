@@ -95,6 +95,27 @@ final class Matcher
         int $sourceOffset,
         ParserState $state
     ): int {
+        return self::resolveAnchorMatch(
+            $anchorText,
+            $sourceLines,
+            $sourceOffset,
+            $state
+        )['index'];
+    }
+
+    /**
+     * @param list<string> $sourceLines
+     * @return array{index: int, matchedForward: bool}
+     */
+    public static function resolveAnchorMatch(
+        string $anchorText,
+        array $sourceLines,
+        int $sourceOffset,
+        ParserState $state,
+        bool $requireMatch = false,
+        bool $forceForwardSearch = false,
+        bool $checkAmbiguity = true
+    ): array {
         $strategies = self::anchorStrategies();
         $sourceLineCount = \count($sourceLines);
 
@@ -103,25 +124,27 @@ final class Matcher
             $mappedAnchor = $mapFn($anchorText);
             $hasPreMatch = false;
 
-            for (
-                $scanIndex = 0;
-                $scanIndex < $sourceOffset && $scanIndex < $sourceLineCount;
-                $scanIndex += 1
-            ) {
-                if ($mapFn($sourceLines[$scanIndex]) === $mappedAnchor) {
-                    $hasPreMatch = true;
-                    break;
+            if (!$forceForwardSearch) {
+                for (
+                    $scanIndex = 0;
+                    $scanIndex < $sourceOffset && $scanIndex < $sourceLineCount;
+                    $scanIndex += 1
+                ) {
+                    if ($mapFn($sourceLines[$scanIndex]) === $mappedAnchor) {
+                        $hasPreMatch = true;
+                        break;
+                    }
                 }
             }
 
             if ($hasPreMatch) {
-                return $sourceOffset;
+                return ['index' => $sourceOffset, 'matchedForward' => false];
             }
 
             $anchorIndex = self::searchLines($sourceLines, $anchorText, $sourceOffset, $mapFn);
 
             if (-1 !== $anchorIndex) {
-                if (0 === $strategy->fuzzScore) {
+                if ($checkAmbiguity && 0 === $strategy->fuzzScore) {
                     $secondIndex = self::searchLines(
                         $sourceLines,
                         $anchorText,
@@ -143,7 +166,7 @@ final class Matcher
 
                 $state->fuzzScore += $strategy->fuzzScore;
 
-                return $anchorIndex;
+                return ['index' => $anchorIndex, 'matchedForward' => true];
             }
         }
 
@@ -160,11 +183,17 @@ final class Matcher
             if (-1 !== $prefixIndex) {
                 $state->fuzzScore += $strategy->fuzzScore + 5;
 
-                return $prefixIndex;
+                return ['index' => $prefixIndex, 'matchedForward' => true];
             }
         }
 
-        return $sourceOffset;
+        if ($requireMatch) {
+            throw new DiffSyntaxException(
+                \sprintf('Invalid Anchor: %s', $anchorText)
+            );
+        }
+
+        return ['index' => $sourceOffset, 'matchedForward' => false];
     }
 
     /**

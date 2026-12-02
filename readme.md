@@ -38,6 +38,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 ## Features
 
 - **Context-aware application.** Source lines are matched by context, not just by line number.
+- **OpenAI V4A compatibility.** Headerless hunks, create mode, stacked anchors, and `*** End of File` markers behave like OpenAI's `applyDiff` reference implementation. Line endings are normalized to LF (see [Line endings](#line-endings)).
 - **Dry-run previews.** Compute file changes without writing, deleting, moving, or creating directories.
 - **Readable format.** The `+`, `-`, and `@@` anchors are human-readable.
 - **Create, update, delete, move.** String API and file API with atomic writes.
@@ -125,11 +126,26 @@ The following prefixes are supported:
 ~~~
 
 - `@@ <anchor>` finds the reference line and applies context starting from the matched position.
-- `@@` without text can be used as a section separator.
+- `@@` without text marks a section boundary or participates in a stack without adding a search string.
 - The first section may start directly with context, without an anchor.
 - For subsequent sections, use an anchor or `@@`.
 - `*** End of File` after a section indicates that the context should be searched closer to the end of the file.
 - Deleted lines are part of the checked context. Their content must match the source, subject to allowed fuzzy matching.
+
+Multiple consecutive `@@` lines can be stacked before a section. Each non-empty anchor narrows the search, and every non-empty anchor in a stack must match:
+
+~~~diff
+@@ class Greeter
+@@ public function greet():
+-    return 'hi';
++    return 'hello';
+~~~
+
+When a stack contains only one non-empty anchor, a missing anchor is ignored and the following context is matched normally. A missing anchor in a multi-anchor stack raises a `DiffSyntaxException`. For a stack with only one non-empty anchor, the anchor is required to be unique in the source; ambiguity raises `DiffSyntaxException`.
+
+### Line endings
+
+Line endings are normalized to LF for parsed sources, diffs, and results. An input with CRLF source is accepted, and the result uses LF. This intentionally diverges from OpenAI's `applyDiff`, which preserves CRLF byte-for-byte. Full CRLF preservation is documented as a limitation because it conflicts with the library's stable line-ending invariant.
 
 ### Envelope Lines
 
@@ -680,7 +696,7 @@ Unicode normalization helps match:
 - non-breaking and narrow spaces.
 
 > [!TIP]
-> If the file contains repeated lines, add more surrounding context and make the anchor unique. An ambiguous exact anchor may cause a `DiffSyntaxException`.
+> If the file contains repeated lines, add more surrounding context and make the anchor unique. An ambiguous single exact anchor may cause a `DiffSyntaxException`. Stacked anchors narrow the search before ambiguity becomes an issue.
 
 The `*** End of File` marker makes the library search for context closer to the end of the file first, then fall back to normal search.
 
@@ -690,7 +706,7 @@ The `*** End of File` marker makes the library search for context closer to the 
 
 | Exception | When it occurs |
 |---|---|
-| `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, ambiguous exact anchor. |
+| `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, ambiguous exact single anchor, missing required stacked anchor. |
 | `RuntimeException` | File does not exist, file already exists, missing destination directory, no access to directory, failed to create temporary file, failed to move or delete file, failed multi-file transaction. |
 | `RangeException` | Chunk is out of source bounds or overlaps with an already applied chunk. |
 | `ValueError` | An unknown mode string constant was passed to `ApplyMode::from()`. |
@@ -748,6 +764,8 @@ try {
 - There is no built-in file locking.
 - Dry-run validates parsing and in-memory operations, but it does not perform the final filesystem commit. Commit-time failures such as permission changes or concurrent modifications are not detected by a preview.
 - Fuzzy matching does not replace business validation of the result. Use sufficient context for repeated sections.
+- Consecutive `@@` lines are treated as a stacked anchor group; an empty section is an anchor group with no following hunk lines.
+- Line endings are normalized to LF. OpenAI's `applyDiff` preserves CRLF byte-for-byte, but this library intentionally normalizes input and output to LF for consistency with the rest of the project.
 
 ---
 

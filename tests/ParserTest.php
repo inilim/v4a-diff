@@ -139,13 +139,17 @@ final class ParserTest extends V4ATestCase
         $this->assertSame(10000, $parsed->fuzzScore);
     }
 
-    public function testParseUpdateDiffEmptySectionBetweenAnchorsThrows(): void
+    public function testParseUpdateDiffTreatsConsecutiveAnchorsAsStack(): void
     {
-        $this->assertThrows(
-            DiffSyntaxException::class,
-            static fn() => Parser::parseUpdateDiff(['@@ a', '@@ b', ' b'], "a\nb"),
-            'empty section'
+        $parsed = Parser::parseUpdateDiff(
+            ['@@ a', '@@ b', '-b', '+B'],
+            "a\nb"
         );
+
+        $this->assertCount(1, $parsed->diffChunks);
+        $this->assertSame(1, $parsed->diffChunks[0]->sourceIndex);
+        $this->assertSame(['b'], $parsed->diffChunks[0]->deletedLines);
+        $this->assertSame(['B'], $parsed->diffChunks[0]->insertedLines);
     }
 
     public function testParseUpdateDiffHandlesEofMarker(): void
