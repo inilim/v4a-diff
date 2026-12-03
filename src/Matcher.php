@@ -155,10 +155,11 @@ final class Matcher
                     if (-1 !== $secondIndex) {
                         throw new DiffSyntaxException(
                             \sprintf(
-                                'ambiguous anchor "%s" matches multiple source lines (%d and %d); add surrounding context lines to make it unique',
+                                'ambiguous anchor "%s" matches multiple source lines (%d and %d) from search start line %d; add surrounding context lines or stacked anchors to make it unique',
                                 $anchorText,
                                 $anchorIndex + 1,
-                                $secondIndex + 1
+                                $secondIndex + 1,
+                                $sourceOffset + 1
                             )
                         );
                     }
@@ -189,7 +190,11 @@ final class Matcher
 
         if ($requireMatch) {
             throw new DiffSyntaxException(
-                \sprintf('Invalid Anchor: %s', $anchorText)
+                \sprintf(
+                    'Invalid Anchor: %s (required stacked anchor was not found from source line %d)',
+                    $anchorText,
+                    $sourceOffset + 1
+                )
             );
         }
 

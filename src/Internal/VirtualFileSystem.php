@@ -6,6 +6,7 @@ namespace Inilim\V4A\Internal;
 
 use Inilim\Tool\File;
 use Inilim\Tool\FS;
+use Inilim\V4A\Exception\FileOperationException;
 
 /**
  * In-memory overlay over project files for transactional patch application.
@@ -79,7 +80,9 @@ final class VirtualFileSystem
     private static function readDisk(string $path): array
     {
         if (FS::isDir($path)) {
-            throw new \RuntimeException(\sprintf('path is a directory: %s', $path));
+            throw new FileOperationException(
+                \sprintf('path is a directory in virtual filesystem: %s', $path)
+            );
         }
 
         if (!FS::isFile($path)) {
@@ -93,7 +96,9 @@ final class VirtualFileSystem
         $content = File::get($path)['result'];
 
         if (null === $content) {
-            throw new \RuntimeException(\sprintf('unable to read file: %s', $path));
+            throw new FileOperationException(
+                \sprintf('unable to read file for virtual filesystem: %s', $path)
+            );
         }
 
         return [

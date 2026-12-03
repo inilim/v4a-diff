@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Inilim\V4A\Internal;
 
 use Inilim\Tool\FS;
+use Inilim\V4A\Exception\FileOperationException;
 use Symfony\Component\Filesystem\Filesystem;
 
 /**
@@ -37,8 +38,13 @@ final class AtomicFileWriter
             try {
                 $filesystem->mkdir($directory, 0777);
             } catch (\Throwable $exception) {
-                throw new \RuntimeException(
-                    \sprintf('unable to create directory: %s', $directory),
+                throw new FileOperationException(
+                    \sprintf(
+                        'unable to create directory for atomic write: %s (target: %s; reason: %s)',
+                        $directory,
+                        $path,
+                        $exception->getMessage()
+                    ),
                     0,
                     $exception
                 );
@@ -46,22 +52,34 @@ final class AtomicFileWriter
         }
 
         if (!FS::isDir($directory)) {
-            throw new \RuntimeException(
-                \sprintf('directory does not exist: %s', $directory)
+            throw new FileOperationException(
+                \sprintf(
+                    'target directory does not exist for atomic write: %s (target: %s)',
+                    $directory,
+                    $path
+                )
             );
         }
 
         if (!\is_writable($directory)) {
-            throw new \RuntimeException(
-                \sprintf('directory is not writable: %s', $directory)
+            throw new FileOperationException(
+                \sprintf(
+                    'target directory is not writable for atomic write: %s (target: %s)',
+                    $directory,
+                    $path
+                )
             );
         }
 
         $temporaryPath = \tempnam($directory, '.v4a-');
 
         if (false === $temporaryPath) {
-            throw new \RuntimeException(
-                \sprintf('unable to create temporary file in: %s', $directory)
+            throw new FileOperationException(
+                \sprintf(
+                    'unable to create temporary file for atomic write in directory: %s (target: %s)',
+                    $directory,
+                    $path
+                )
             );
         }
 
@@ -69,8 +87,12 @@ final class AtomicFileWriter
             $handle = \fopen($temporaryPath, 'wb');
 
             if (false === $handle) {
-                throw new \RuntimeException(
-                    \sprintf('unable to open temporary file: %s', $temporaryPath)
+                throw new FileOperationException(
+                    \sprintf(
+                        'unable to open temporary file: %s (target: %s)',
+                        $temporaryPath,
+                        $path
+                    )
                 );
             }
 
@@ -82,8 +104,14 @@ final class AtomicFileWriter
                     $written = \fwrite($handle, \substr($content, $offset));
 
                     if (false === $written || 0 === $written) {
-                        throw new \RuntimeException(
-                            \sprintf('unable to write temporary file: %s', $temporaryPath)
+                        throw new FileOperationException(
+                            \sprintf(
+                                'unable to write temporary file: %s (target: %s, offset: %d, total: %d)',
+                                $temporaryPath,
+                                $path,
+                                $offset,
+                                $length
+                            )
                         );
                     }
 
@@ -91,8 +119,12 @@ final class AtomicFileWriter
                 }
 
                 if (!\fflush($handle)) {
-                    throw new \RuntimeException(
-                        \sprintf('unable to flush temporary file: %s', $temporaryPath)
+                    throw new FileOperationException(
+                        \sprintf(
+                            'unable to flush temporary file: %s (target: %s)',
+                            $temporaryPath,
+                            $path
+                        )
                     );
                 }
 
@@ -112,8 +144,14 @@ final class AtomicFileWriter
             try {
                 $filesystem->chmod($temporaryPath, $permissions);
             } catch (\Throwable $exception) {
-                throw new \RuntimeException(
-                    \sprintf('unable to set permissions: %s', $temporaryPath),
+                throw new FileOperationException(
+                    \sprintf(
+                        'unable to set permissions on temporary file: %s (target: %s, mode: %o; reason: %s)',
+                        $temporaryPath,
+                        $path,
+                        $permissions,
+                        $exception->getMessage()
+                    ),
                     0,
                     $exception
                 );
@@ -122,8 +160,13 @@ final class AtomicFileWriter
             try {
                 $filesystem->rename($temporaryPath, $path, true);
             } catch (\Throwable $exception) {
-                throw new \RuntimeException(
-                    \sprintf('unable to replace file: %s', $path),
+                throw new FileOperationException(
+                    \sprintf(
+                        'unable to replace file: %s (temporary: %s; reason: %s)',
+                        $path,
+                        $temporaryPath,
+                        $exception->getMessage()
+                    ),
                     0,
                     $exception
                 );

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Inilim\Test;
 
 use Inilim\V4A\Exception\DiffSyntaxException;
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
 use Inilim\Test\Support\V4ATestCase;
 
@@ -277,7 +278,7 @@ DIFF;
 DIFF;
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             fn() => V4A::applyFiles($patch, $this->baseDir),
             'directory path is a file'
         );
@@ -301,7 +302,7 @@ DIFF;
 DIFF;
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             fn() => V4A::applyFiles($patch, $this->baseDir),
             'target file already exists'
         );

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Inilim\Test;
 
 use Inilim\V4A\ApplyMode;
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
 use Inilim\Test\Support\V4ATestCase;
 
@@ -49,7 +50,7 @@ final class FilePatcherTest extends V4ATestCase
         \file_put_contents($path, 'existing');
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             static fn() => V4A::applyFile($path, '+new', ApplyMode::CREATE),
             'file already exists'
         );
@@ -62,7 +63,7 @@ final class FilePatcherTest extends V4ATestCase
         $path = $this->baseDir . '/missing/file.txt';
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             static fn() => V4A::applyFile($path, '+new', ApplyMode::CREATE),
             'directory does not exist'
         );
@@ -163,7 +164,7 @@ final class FilePatcherTest extends V4ATestCase
         \file_put_contents($targetPath, 'existing');
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             static fn() => V4A::applyFile(
                 $sourcePath,
                 "@@\n-a\n+b",
@@ -196,7 +197,7 @@ final class FilePatcherTest extends V4ATestCase
         $path = $this->path('missing-delete.txt');
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             static fn() => V4A::applyFile($path, '', ApplyMode::DELETE),
             'file does not exist'
         );

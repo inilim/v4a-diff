@@ -70,7 +70,7 @@ final class Parser
             if (!\str_starts_with($currentLine, '+')) {
                 throw new DiffSyntaxException(
                     \sprintf(
-                        "line %d expected '+' prefix but got \"%s\"",
+                        "line %d expected '+' prefix in create mode but got \"%s\"; every content line must start with '+' (use a single '+' for an empty line)",
                         $state->currentIndex,
                         $currentLine
                     )
@@ -99,9 +99,10 @@ final class Parser
             if (0 === $anchorCount && 0 !== $sourceOffset) {
                 throw new DiffSyntaxException(
                     \sprintf(
-                        'line %d unexpected line "%s"',
+                        'line %d unexpected line "%s" after source line %d; expected an anchor ("@@") or the end of the patch',
                         $state->currentIndex + 1,
-                        $state->lines[$state->currentIndex] ?? ''
+                        $state->lines[$state->currentIndex] ?? '',
+                        $sourceOffset + 1
                     )
                 );
             }
@@ -143,10 +144,11 @@ final class Parser
 
                 throw new DiffSyntaxException(
                     \sprintf(
-                        'line %d unmatched %s at source line %d expected "%s" but found "%s"',
+                        'line %d unmatched %s at source line %d while matching %d context line(s); expected "%s" but found "%s"',
                         $state->currentIndex + 1,
                         $errorLabel,
                         $contextStart + 1,
+                        \count($hunkSection->contextLines),
                         $expected,
                         $actual
                     )
@@ -271,7 +273,11 @@ final class Parser
 
             if (\str_starts_with($rawLine, '***')) {
                 throw new DiffSyntaxException(
-                    \sprintf('line %d unexpected marker "%s"', $lineIndex + 1, $rawLine)
+                    \sprintf(
+                        'line %d unexpected marker "%s" inside a diff section; expected context, deletion, addition, "*** End of File", or a section boundary',
+                        $lineIndex + 1,
+                        $rawLine
+                    )
                 );
             }
 
@@ -283,7 +289,11 @@ final class Parser
 
             if (null === $resolvedMode) {
                 throw new DiffSyntaxException(
-                    \sprintf('line %d unexpected line prefix "%s"', $lineIndex, $normalizedLine)
+                    \sprintf(
+                        'line %d unexpected line prefix "%s"; allowed prefixes are " " (context), "-" (delete), and "+" (add), or use a raw empty line for an empty context line',
+                        $lineIndex,
+                        $normalizedLine
+                    )
                 );
             }
 
@@ -329,7 +339,7 @@ final class Parser
 
             throw new DiffSyntaxException(
                 \sprintf(
-                    'line %d empty section, expected content but got "%s"',
+                    'line %d empty section: expected hunk content after anchors or at file start but got "%s"',
                     $lineIndex + 1,
                     $line
                 )

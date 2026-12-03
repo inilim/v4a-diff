@@ -8,6 +8,7 @@ use Inilim\Tool\File;
 use Inilim\Tool\FS;
 use Inilim\V4A\ApplyMode;
 use Inilim\V4A\Exception\DiffSyntaxException;
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\Parser;
 use Inilim\V4A\Types\FileApplyResult;
 use Inilim\V4A\Types\MultiFileApplyResult;
@@ -50,7 +51,9 @@ final class MultiFilePatcher
                 $state = $virtualFileSystem->read($path);
 
                 if ($state['exists']) {
-                    throw new \RuntimeException(\sprintf('file already exists: %s', $path));
+                    throw new FileOperationException(
+                        \sprintf('file already exists for create operation: %s', $path)
+                    );
                 }
 
                 $result = V4A::apply('', $operation['diffText'], ApplyMode::CREATE);
@@ -64,7 +67,9 @@ final class MultiFilePatcher
                 $state = $virtualFileSystem->read($path);
 
                 if (!$state['exists']) {
-                    throw new \RuntimeException(\sprintf('file does not exist: %s', $path));
+                    throw new FileOperationException(
+                        \sprintf('file does not exist for delete operation: %s', $path)
+                    );
                 }
 
                 $result = V4A::apply($state['content'], $operation['diffText'], ApplyMode::DELETE);
@@ -77,7 +82,9 @@ final class MultiFilePatcher
             $state = $virtualFileSystem->read($path);
 
             if (!$state['exists']) {
-                throw new \RuntimeException(\sprintf('file does not exist: %s', $path));
+                throw new FileOperationException(
+                    \sprintf('file does not exist for update operation: %s', $path)
+                );
             }
 
             $result = V4A::apply($state['content'], $operation['diffText'], ApplyMode::UPDATE);
@@ -94,8 +101,12 @@ final class MultiFilePatcher
             $targetState = $virtualFileSystem->read($targetPath);
 
             if ($targetState['exists']) {
-                throw new \RuntimeException(
-                    \sprintf('target file already exists: %s', $targetPath)
+                throw new FileOperationException(
+                    \sprintf(
+                        'target file already exists for move operation: %s (source: %s)',
+                        $targetPath,
+                        $path
+                    )
                 );
             }
 
@@ -141,7 +152,12 @@ final class MultiFilePatcher
 
                 if (null !== $pendingMoveTarget && $pendingMoveTarget !== $resolvedTarget) {
                     throw new DiffSyntaxException(
-                        \sprintf('line %d conflicting move targets', $lineIndex + 1)
+                        \sprintf(
+                            'line %d conflicting move targets: existing "%s", new "%s"',
+                            $lineIndex + 1,
+                            $pendingMoveTarget,
+                            $resolvedTarget
+                        )
                     );
                 }
 
@@ -156,7 +172,7 @@ final class MultiFilePatcher
             if (null === $header) {
                 throw new DiffSyntaxException(
                     \sprintf(
-                        'line %d expected a file header but got "%s"',
+                        'line %d expected a file header ("*** Add File:", "*** Delete File:", "*** Update File:") but got "%s"',
                         $lineIndex + 1,
                         $rawLine
                     )
@@ -175,8 +191,11 @@ final class MultiFilePatcher
 
                     throw new DiffSyntaxException(
                         \sprintf(
-                            'line %d move marker is only allowed in update sections',
-                            $moveLine + 1
+                            'line %d move marker is only allowed in update sections (target: %s, section: %s, path: %s)',
+                            $moveLine + 1,
+                            $pendingMoveTarget,
+                            $mode->value,
+                            $path
                         )
                     );
                 }
@@ -214,7 +233,12 @@ final class MultiFilePatcher
 
                     if (null !== $targetPath && $targetPath !== $resolvedTarget) {
                         throw new DiffSyntaxException(
-                            \sprintf('line %d conflicting move targets', $lineIndex + 1)
+                            \sprintf(
+                                'line %d conflicting move targets: existing "%s", new "%s"',
+                                $lineIndex + 1,
+                                $targetPath,
+                                $resolvedTarget
+                            )
                         );
                     }
 
@@ -244,8 +268,9 @@ final class MultiFilePatcher
 
             throw new DiffSyntaxException(
                 \sprintf(
-                    'line %d move marker is only allowed in update sections',
-                    $moveLine + 1
+                    'line %d move marker is only allowed in update sections (target: %s)',
+                    $moveLine + 1,
+                    $pendingMoveTarget
                 )
             );
         }
@@ -301,7 +326,11 @@ final class MultiFilePatcher
 
         if ('' === $path) {
             throw new DiffSyntaxException(
-                \sprintf('line %d file path is missing', $lineIndex + 1)
+                \sprintf(
+                    'line %d file path is missing after "%s"',
+                    $lineIndex + 1,
+                    $prefix
+                )
             );
         }
 
@@ -319,7 +348,11 @@ final class MultiFilePatcher
 
         if ('' === $target) {
             throw new DiffSyntaxException(
-                \sprintf('line %d move target path is missing', $lineIndex + 1)
+                \sprintf(
+                    'line %d move target path is missing after "%s"',
+                    $lineIndex + 1,
+                    self::MOVE_TO_PREFIX
+                )
             );
         }
 
@@ -408,8 +441,12 @@ final class MultiFilePatcher
                 try {
                     $filesystem->remove($path);
                 } catch (\Throwable $exception) {
-                    throw new \RuntimeException(
-                        \sprintf('unable to delete file: %s', $path),
+                    throw new FileOperationException(
+                        \sprintf(
+                            'unable to delete file during multi-file commit: %s (reason: %s)',
+                            $path,
+                            $exception->getMessage()
+                        ),
                         0,
                         $exception
                     );
@@ -419,9 +456,9 @@ final class MultiFilePatcher
             $rollbackErrors = self::rollback($originals, $createdDirectories);
 
             if ([] !== $rollbackErrors) {
-                throw new \RuntimeException(
+                throw new FileOperationException(
                     \sprintf(
-                        'multi-file patch failed and rollback was incomplete: %s; %s',
+                        'multi-file patch failed and rollback was incomplete: %s; rollback errors: %s',
                         $exception->getMessage(),
                         \implode('; ', $rollbackErrors)
                     ),
@@ -463,8 +500,8 @@ final class MultiFilePatcher
                         self::ensureDirectory(\dirname($path), $ignoredDirectories);
 
                         if (FS::isDir($path)) {
-                            throw new \RuntimeException(
-                                \sprintf('path is a directory: %s', $path)
+                            throw new FileOperationException(
+                                \sprintf('unable to restore file because path is a directory: %s', $path)
                             );
                         }
 
@@ -479,7 +516,7 @@ final class MultiFilePatcher
                 }
 
                 if (FS::isDir($path)) {
-                    throw new \RuntimeException(
+                    throw new FileOperationException(
                         \sprintf('unable to remove directory during rollback: %s', $path)
                     );
                 }
@@ -538,14 +575,20 @@ final class MultiFilePatcher
             }
 
             if (FS::isFile($missingDirectory)) {
-                throw new \RuntimeException(
-                    \sprintf('directory path is a file: %s', $missingDirectory)
+                throw new FileOperationException(
+                    \sprintf(
+                        'unable to create directory during multi-file commit: %s (directory path is a file)',
+                        $missingDirectory
+                    )
                 );
             }
 
             if (!\mkdir($missingDirectory, 0777, true) && !FS::isDir($missingDirectory)) {
-                throw new \RuntimeException(
-                    \sprintf('unable to create directory: %s', $missingDirectory)
+                throw new FileOperationException(
+                    \sprintf(
+                        'unable to create directory during multi-file commit: %s',
+                        $missingDirectory
+                    )
                 );
             }
 

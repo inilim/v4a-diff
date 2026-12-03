@@ -7,6 +7,7 @@ namespace Inilim\V4A\Internal;
 use Inilim\Tool\File;
 use Inilim\Tool\FS;
 use Inilim\V4A\ApplyMode;
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\Parser;
 use Inilim\V4A\Types\FileApplyResult;
 use Inilim\V4A\V4A;
@@ -33,10 +34,12 @@ final class FilePatcher
 
         if (ApplyMode::CREATE === $mode) {
             if ($filesystem->exists($path)) {
-                throw new \RuntimeException(\sprintf('file already exists: %s', $path));
+                throw new FileOperationException(
+                    \sprintf('file already exists for create operation: %s', $path)
+                );
             }
 
-            self::assertDirectoryExists($path);
+            self::assertDirectoryExists($path, 'create');
 
             $result = V4A::apply('', $diffText, ApplyMode::CREATE);
 
@@ -48,13 +51,17 @@ final class FilePatcher
         }
 
         if (!FS::isFile($path)) {
-            throw new \RuntimeException(\sprintf('file does not exist: %s', $path));
+            throw new FileOperationException(
+                \sprintf('file does not exist for %s operation: %s', $mode->value, $path)
+            );
         }
 
         $sourceText = File::get($path)['result'];
 
         if (null === $sourceText) {
-            throw new \RuntimeException(\sprintf('unable to read file: %s', $path));
+            throw new FileOperationException(
+                \sprintf('unable to read file for %s operation: %s', $mode->value, $path)
+            );
         }
 
         $fileMode = AtomicFileWriter::detectMode($path);
@@ -66,8 +73,12 @@ final class FilePatcher
                 try {
                     $filesystem->remove($path);
                 } catch (\Throwable $exception) {
-                    throw new \RuntimeException(
-                        \sprintf('unable to delete file: %s', $path),
+                    throw new FileOperationException(
+                        \sprintf(
+                            'unable to delete file for delete operation: %s (reason: %s)',
+                            $path,
+                            $exception->getMessage()
+                        ),
                         0,
                         $exception
                     );
@@ -85,7 +96,12 @@ final class FilePatcher
             }
 
             if (null === $resolvedTarget || '' === $resolvedTarget) {
-                throw new \RuntimeException('move target path is missing');
+                throw new FileOperationException(
+                    \sprintf(
+                        'move target path is missing for source file: %s; provide targetPath or "*** Move to:"',
+                        $path
+                    )
+                );
             }
 
             $result = V4A::apply($sourceText, $diffText, ApplyMode::MOVE);
@@ -96,19 +112,24 @@ final class FilePatcher
                     $result->text,
                     $sourceText,
                     $fileMode,
-                    $dryRun
+                    $dryRun,
+                    'move'
                 );
 
                 return new FileApplyResult($result, $path, $path, $written, false, $dryRun);
             }
 
             if ($filesystem->exists($resolvedTarget)) {
-                throw new \RuntimeException(
-                    \sprintf('target file already exists: %s', $resolvedTarget)
+                throw new FileOperationException(
+                    \sprintf(
+                        'target file already exists for move operation: %s (source: %s)',
+                        $resolvedTarget,
+                        $path
+                    )
                 );
             }
 
-            self::assertDirectoryExists($resolvedTarget);
+            self::assertDirectoryExists($resolvedTarget, 'move target');
 
             if (!$dryRun) {
                 AtomicFileWriter::write($resolvedTarget, $result->text, $fileMode);
@@ -123,8 +144,13 @@ final class FilePatcher
                         }
                     }
 
-                    throw new \RuntimeException(
-                        \sprintf('unable to delete source file: %s', $path),
+                    throw new FileOperationException(
+                        \sprintf(
+                            'unable to delete source file for move operation: %s (target: %s; reason: %s)',
+                            $path,
+                            $resolvedTarget,
+                            $exception->getMessage()
+                        ),
                         0,
                         $exception
                     );
@@ -140,25 +166,36 @@ final class FilePatcher
             $result->text,
             $sourceText,
             $fileMode,
-            $dryRun
+            $dryRun,
+            'update'
         );
 
         return new FileApplyResult($result, $path, $path, $written, false, $dryRun);
     }
 
-    private static function assertDirectoryExists(string $path): void
+    private static function assertDirectoryExists(string $path, string $operation): void
     {
         $directory = \dirname($path);
 
         if (!FS::isDir($directory)) {
-            throw new \RuntimeException(
-                \sprintf('directory does not exist: %s', $directory)
+            throw new FileOperationException(
+                \sprintf(
+                    'directory does not exist for %s operation: %s (path: %s)',
+                    $operation,
+                    $directory,
+                    $path
+                )
             );
         }
 
         if (!\is_writable($directory)) {
-            throw new \RuntimeException(
-                \sprintf('directory is not writable: %s', $directory)
+            throw new FileOperationException(
+                \sprintf(
+                    'directory is not writable for %s operation: %s (path: %s)',
+                    $operation,
+                    $directory,
+                    $path
+                )
             );
         }
     }
@@ -191,13 +228,14 @@ final class FilePatcher
         string $text,
         string $sourceText,
         ?int $mode,
-        bool $dryRun
+        bool $dryRun,
+        string $operation
     ): bool {
         if ($text === $sourceText) {
             return false;
         }
 
-        self::assertDirectoryExists($path);
+        self::assertDirectoryExists($path, $operation);
 
         if (!$dryRun) {
             AtomicFileWriter::write($path, $text, $mode);

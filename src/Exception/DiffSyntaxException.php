@@ -8,6 +8,6 @@ namespace Inilim\V4A\Exception;
  * Raised when a V4A diff cannot be parsed or resolved.
  * @api
  */
-final class DiffSyntaxException extends \InvalidArgumentException
+final class DiffSyntaxException extends V4AException
 {
 }

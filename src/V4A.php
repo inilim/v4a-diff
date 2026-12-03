@@ -6,6 +6,8 @@ namespace Inilim\V4A;
 
 use Inilim\Tool\File;
 use Inilim\Tool\FS;
+use Inilim\V4A\Exception\DiffRangeException;
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\Internal\DiffGenerator;
 use Inilim\V4A\Internal\FilePatcher;
 use Inilim\V4A\Internal\MultiFilePatcher;
@@ -231,21 +233,27 @@ final class V4A
 
         foreach ($diffChunks as $diffChunk) {
             if ($diffChunk->sourceIndex > $sourceLineCount) {
-                throw new \RangeException(
+                throw new DiffRangeException(
                     \sprintf(
-                        'chunk targets source line %d but file only has %d lines',
+                        'chunk targets source line %d but source has only %d line(s) (sourceIndex=%d, deletedLines=%d, insertedLines=%d)',
                         $diffChunk->sourceIndex + 1,
-                        $sourceLineCount
+                        $sourceLineCount,
+                        $diffChunk->sourceIndex,
+                        \count($diffChunk->deletedLines),
+                        \count($diffChunk->insertedLines)
                     )
                 );
             }
 
             if ($sourceOffset > $diffChunk->sourceIndex) {
-                throw new \RangeException(
+                throw new DiffRangeException(
                     \sprintf(
-                        'overlapping chunk at source line %d but cursor already at line %d',
+                        'overlapping diff chunks: next chunk targets source line %d but cursor is already at source line %d (sourceIndex=%d, sourceOffset=%d, sourceLines=%d)',
                         $diffChunk->sourceIndex + 1,
-                        $sourceOffset + 1
+                        $sourceOffset + 1,
+                        $diffChunk->sourceIndex,
+                        $sourceOffset,
+                        $sourceLineCount
                     )
                 );
             }
@@ -386,13 +394,17 @@ final class V4A
     private static function readFile(string $path): string
     {
         if (!FS::isFile($path)) {
-            throw new \RuntimeException(\sprintf('file does not exist: %s', $path));
+            throw new FileOperationException(
+                \sprintf('file does not exist for diff generation: %s', $path)
+            );
         }
 
         $sourceText = File::get($path)['result'];
 
         if (null === $sourceText) {
-            throw new \RuntimeException(\sprintf('unable to read file: %s', $path));
+            throw new FileOperationException(
+                \sprintf('unable to read file for diff generation: %s', $path)
+            );
         }
 
         return $sourceText;

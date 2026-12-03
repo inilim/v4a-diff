@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Inilim\Test;
 
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
 use Inilim\Test\Support\V4ATestCase;
 
@@ -233,7 +234,7 @@ final class V4AGenerateTest extends V4ATestCase
         \file_put_contents($targetPath, 'target');
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             static fn() => V4A::generateFile($sourcePath, $targetPath),
             'file does not exist'
         );
@@ -246,7 +247,7 @@ final class V4AGenerateTest extends V4ATestCase
         \file_put_contents($sourcePath, 'source');
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             static fn() => V4A::generateFile($sourcePath, $targetPath),
             'file does not exist'
         );

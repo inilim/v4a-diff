@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Inilim\V4A;
 
+use Inilim\V4A\Exception\InvalidApplyModeException;
+
 /**
  * Diff application mode selector.
  * @api
@@ -25,6 +27,23 @@ enum ApplyMode: string
             return $mode;
         }
 
-        return self::from($mode);
+        try {
+            return self::from($mode);
+        } catch (\ValueError $exception) {
+            $validModes = \array_map(
+                static fn(self $case): string => $case->value,
+                self::cases()
+            );
+
+            throw new InvalidApplyModeException(
+                \sprintf(
+                    'invalid apply mode "%s"; expected one of: %s',
+                    $mode,
+                    \implode(', ', $validModes)
+                ),
+                0,
+                $exception
+            );
+        }
     }
 }

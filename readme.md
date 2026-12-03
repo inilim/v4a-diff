@@ -47,6 +47,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 - **Fuzzy matching.** Tolerates differences in whitespace, Unicode quotes, dashes, and non-breaking spaces.
 - **Structured result.** Get the resulting text and a list of lines with `oldLine` and `newLine` numbers.
 - **Refiner.** Split replacements into intra-line segments for change highlighting.
+- **Typed exceptions.** All library-specific failures share `V4AException` and include contextual details.
 - **PHP 8.4+.** Modern strict code, readonly value objects, and the `ApplyMode` enum.
 
 ---
@@ -56,7 +57,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 - PHP 8.4 or higher.
 - Composer.
 - For advanced Unicode normalization, the `intl` extension with the `Normalizer` class is recommended. The library continues to work without it.
-- For single-file operations, the source file must exist and the destination directory must already exist and be writable. Missing destination directories cause a `RuntimeException`.
+- For single-file operations, the source file must exist and the destination directory must already exist and be writable. Missing destination directories cause a `FileOperationException`.
 - For multi-file operations, missing destination directories are created automatically.
 
 ---
@@ -255,7 +256,7 @@ DIFF,
 );
 ~~~
 
-If `targetPath` is provided, it takes precedence over `*** Move to:`. If the target is not specified in either place, a `RuntimeException` is thrown. The destination directory must already exist.
+If `targetPath` is provided, it takes precedence over `*** Move to:`. If the target is not specified in either place, a `FileOperationException` is thrown. The destination directory must already exist.
 
 ---
 
@@ -434,7 +435,7 @@ The third parameter sets the path in the `*** Update File:` header. If omitted, 
 - The permission mode of an existing file is preserved for `UPDATE` and `MOVE`.
 - When creating a new file, permissions are computed as `0666 & ~umask()`.
 - If deleting the source after a move fails, the library attempts to delete the already-created target copy.
-- For single-file operations, the destination directory must already exist. Missing directories cause a `RuntimeException`.
+- For single-file operations, the destination directory must already exist. Missing directories cause a `FileOperationException`.
 - Multi-file operations create missing destination directories automatically during the commit phase.
 
 Result flags:
@@ -705,14 +706,17 @@ The `*** End of File` marker makes the library search for context closer to the 
 
 ## Errors and Safety
 
+All custom library exceptions extend `Inilim\V4A\Exception\V4AException`.
+
 | Exception | When it occurs |
 |---|---|
+| `V4AException` | Base class for all custom library exceptions. |
 | `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, ambiguous exact single anchor, missing required stacked anchor. |
-| `RuntimeException` | File does not exist, file already exists, missing destination directory, no access to directory, failed to create temporary file, failed to move or delete file, failed multi-file transaction. |
-| `RangeException` | Chunk is out of source bounds or overlaps with an already applied chunk. |
-| `ValueError` | An unknown mode string constant was passed to `ApplyMode::from()`. |
+| `FileOperationException` | File does not exist, file already exists, missing destination directory, no access to directory, failed to create temporary file, failed to move or delete file, failed multi-file transaction. |
+| `DiffRangeException` | Chunk is out of source bounds or overlaps with an already applied chunk. |
+| `InvalidApplyModeException` | An unknown mode string was passed through the public API. |
 
-`DiffSyntaxException` extends `InvalidArgumentException`:
+`DiffSyntaxException` extends `V4AException`:
 
 ~~~php
 use Inilim\V4A\Exception\DiffSyntaxException;
@@ -725,15 +729,16 @@ try {
 }
 ~~~
 
-File errors are usually represented by `RuntimeException`:
+File errors are represented by `FileOperationException`:
 
 ~~~php
 use Inilim\V4A\ApplyMode;
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
 
 try {
     V4A::applyFile(__DIR__ . '/src/Example.php', $diff, ApplyMode::UPDATE);
-} catch (RuntimeException $exception) {
+} catch (FileOperationException $exception) {
     echo $exception->getMessage();
 }
 ~~~

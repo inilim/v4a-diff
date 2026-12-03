@@ -6,6 +6,7 @@ namespace Inilim\Test;
 
 use Inilim\V4A\ApplyMode;
 use Inilim\V4A\Exception\DiffSyntaxException;
+use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
 use Inilim\Test\Support\V4ATestCase;
 
@@ -125,13 +126,13 @@ final class DryRunTest extends V4ATestCase
         $this->write('exists.txt', 'existing');
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             fn() => V4A::previewFile($existingPath, '+new', ApplyMode::CREATE),
             'file already exists'
         );
 
         $this->assertThrows(
-            \RuntimeException::class,
+            FileOperationException::class,
             fn() => V4A::previewFile($this->path('missing.txt'), '', ApplyMode::UPDATE),
             'file does not exist'
         );
