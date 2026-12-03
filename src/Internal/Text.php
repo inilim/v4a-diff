@@ -106,6 +106,60 @@ final class Text
         return \strtr(self::trim($line), self::UNICODE_REPLACEMENTS);
     }
 
+    public static function describeLineForError(
+        string $line,
+        ?int $focusByte = null,
+        int $maxBytes = 160
+    ): string {
+        $maxBytes = \max(1, $maxBytes);
+        $length = \strlen($line);
+        $previewStart = 0;
+
+        if ($length > $maxBytes) {
+            $focus = $focusByte ?? \intdiv($length, 2);
+            $focus = \max(0, \min($length, $focus));
+            $previewStart = \max(0, $focus - \intdiv($maxBytes, 2));
+
+            if ($previewStart + $maxBytes > $length) {
+                $previewStart = \max(0, $length - $maxBytes);
+            }
+        }
+
+        $preview = \substr($line, $previewStart, $maxBytes);
+        $encoded = \json_encode(
+            $preview,
+            \JSON_UNESCAPED_SLASHES | \JSON_INVALID_UTF8_SUBSTITUTE
+        );
+
+        if (!\is_string($encoded)) {
+            $encoded = '"(preview unavailable)"';
+        }
+
+        $hex = \bin2hex($preview);
+        $previewEnd = $previewStart + \strlen($preview) - 1;
+        $range = '';
+
+        if (
+            0 !== $previewStart
+            || $previewStart + \strlen($preview) < $length
+        ) {
+            $range = \sprintf(
+                ' (preview bytes %d-%d of %d)',
+                $previewStart,
+                \max($previewStart, $previewEnd),
+                $length
+            );
+        }
+
+        return \sprintf(
+            '%s (length: %d byte(s), hex: %s)%s',
+            $encoded,
+            $length,
+            '' === $hex ? '(empty)' : $hex,
+            $range
+        );
+    }
+
     /**
      * @return list<string>
      */

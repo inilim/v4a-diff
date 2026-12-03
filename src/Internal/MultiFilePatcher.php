@@ -10,6 +10,7 @@ use Inilim\V4A\ApplyMode;
 use Inilim\V4A\Exception\DiffSyntaxException;
 use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\Parser;
+use Inilim\V4A\Types\ApplyDiffResult;
 use Inilim\V4A\Types\FileApplyResult;
 use Inilim\V4A\Types\MultiFileApplyResult;
 use Inilim\V4A\V4A;
@@ -46,6 +47,7 @@ final class MultiFilePatcher
         foreach ($operations as $operation) {
             $path = $operation['path'];
             $mode = $operation['mode'];
+            $sectionLine = $operation['headerLine'];
 
             if (ApplyMode::CREATE === $mode) {
                 $state = $virtualFileSystem->read($path);
@@ -56,7 +58,14 @@ final class MultiFilePatcher
                     );
                 }
 
-                $result = V4A::apply('', $operation['diffText'], ApplyMode::CREATE);
+                $result = self::applyWithContext(
+                    $path,
+                    null,
+                    $sectionLine,
+                    '',
+                    $operation['diffText'],
+                    ApplyMode::CREATE
+                );
                 $virtualFileSystem->write($path, $result->text, null);
                 $fileResults[] = new FileApplyResult($result, $path, $path, true, false, $dryRun);
 
@@ -72,7 +81,14 @@ final class MultiFilePatcher
                     );
                 }
 
-                $result = V4A::apply($state['content'], $operation['diffText'], ApplyMode::DELETE);
+                $result = self::applyWithContext(
+                    $path,
+                    null,
+                    $sectionLine,
+                    $state['content'],
+                    $operation['diffText'],
+                    ApplyMode::DELETE
+                );
                 $virtualFileSystem->remove($path);
                 $fileResults[] = new FileApplyResult($result, $path, null, false, true, $dryRun);
 
@@ -87,7 +103,14 @@ final class MultiFilePatcher
                 );
             }
 
-            $result = V4A::apply($state['content'], $operation['diffText'], ApplyMode::UPDATE);
+            $result = self::applyWithContext(
+                $path,
+                $operation['targetPath'],
+                $sectionLine,
+                $state['content'],
+                $operation['diffText'],
+                ApplyMode::UPDATE
+            );
             $targetPath = $operation['targetPath'] ?? $path;
 
             if ($targetPath === $path) {
@@ -123,7 +146,7 @@ final class MultiFilePatcher
     }
 
     /**
-     * @return list<array{mode: ApplyMode, path: string, targetPath: ?string, diffText: string}>
+     * @return list<array{mode: ApplyMode, path: string, targetPath: ?string, diffText: string, headerLine: int}>
      */
     private static function parseOperations(string $diffText, string $basePath): array
     {
@@ -181,6 +204,7 @@ final class MultiFilePatcher
 
             $mode = $header['mode'];
             $path = self::resolvePath($basePath, $header['path']);
+            $headerLine = $lineIndex + 1;
             $lineIndex += 1;
             $bodyLines = [];
             $targetPath = null;
@@ -220,8 +244,6 @@ final class MultiFilePatcher
 
                 if (\str_starts_with($currentTrimmedLine, self::MOVE_TO_PREFIX)) {
                     if (ApplyMode::UPDATE !== $mode) {
-                        // A move marker after a non-update section may belong to the
-                        // next update section. Leave it for the outer parser.
                         break;
                     }
 
@@ -260,6 +282,7 @@ final class MultiFilePatcher
                 'path' => $path,
                 'targetPath' => $targetPath,
                 'diffText' => \implode("\n", $bodyLines),
+                'headerLine' => $headerLine,
             ];
         }
 
@@ -392,6 +415,36 @@ final class MultiFilePatcher
         }
 
         return $trimmedBasePath . \DIRECTORY_SEPARATOR . $trimmedPath;
+    }
+
+    private static function applyWithContext(
+        string $path,
+        ?string $targetPath,
+        int $sectionLine,
+        string $sourceText,
+        string $diffText,
+        ApplyMode $mode
+    ): ApplyDiffResult {
+        try {
+            return V4A::apply($sourceText, $diffText, $mode);
+        } catch (DiffSyntaxException $exception) {
+            $targetDescription = null !== $targetPath && $targetPath !== $path
+                ? \sprintf(', move target "%s"', $targetPath)
+                : '';
+
+            throw new DiffSyntaxException(
+                \sprintf(
+                    'file "%s"%s (multi-file section starting at patch line %d, %s operation): %s',
+                    $path,
+                    $targetDescription,
+                    $sectionLine,
+                    $mode->value,
+                    $exception->getMessage()
+                ),
+                0,
+                $exception
+            );
+        }
     }
 
     private static function commit(VirtualFileSystem $virtualFileSystem): void

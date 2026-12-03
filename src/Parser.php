@@ -94,6 +94,7 @@ final class Parser
         $sourceOffset = 0;
 
         while (!self::isDone($state, true)) {
+            $sectionStartIndex = $state->currentIndex;
             [$anchors, $anchorCount] = self::readAnchors($state);
 
             if (0 === $anchorCount && 0 !== $sourceOffset) {
@@ -139,18 +140,21 @@ final class Parser
 
             if (-1 === $contextMatch->matchedIndex) {
                 $errorLabel = $hunkSection->isEndOfFile ? 'EOF context' : 'context';
-                $expected = $hunkSection->contextLines[0] ?? '';
-                $actual = $sourceLines[$contextStart] ?? '(end of file)';
+                $diagnostic = self::describeContextMismatch(
+                    $sourceLines,
+                    $hunkSection->contextLines,
+                    $contextStart
+                );
 
                 throw new DiffSyntaxException(
                     \sprintf(
-                        'line %d unmatched %s at source line %d while matching %d context line(s); expected "%s" but found "%s"',
-                        $state->currentIndex + 1,
+                        'line %d unmatched %s while matching %d context line(s) from source line %d: %s. Added lines are not used for context; check context/deleted line prefixes, BOM/invisible characters, whitespace, typographic differences, and that the full context block exists in order in the source. Patch section starts at line %d.',
+                        $sectionStartIndex + 1,
                         $errorLabel,
-                        $contextStart + 1,
                         \count($hunkSection->contextLines),
-                        $expected,
-                        $actual
+                        $contextStart + 1,
+                        $diagnostic,
+                        $sectionStartIndex + 1
                     )
                 );
             }
@@ -249,6 +253,105 @@ final class Parser
         }
 
         return $includeEndFile && \str_starts_with($currentLine, self::END_FILE);
+    }
+
+    /**
+     * @param list<string> $sourceLines
+     * @param list<string> $contextLines
+     */
+    private static function describeContextMismatch(
+        array $sourceLines,
+        array $contextLines,
+        int $startIndex
+    ): string {
+        $contextCount = \count($contextLines);
+        $sourceLineCount = \count($sourceLines);
+        $strategies = Matcher::contextStrategies();
+
+        for ($contextIndex = 0; $contextIndex < $contextCount; $contextIndex += 1) {
+            $sourceIndex = $startIndex + $contextIndex;
+            $expected = $contextLines[$contextIndex];
+
+            if ($sourceIndex >= $sourceLineCount) {
+                return \sprintf(
+                    'first unavailable context line is %d of %d at source line %d, but source has only %d line(s); expected %s',
+                    $contextIndex + 1,
+                    $contextCount,
+                    $sourceIndex + 1,
+                    $sourceLineCount,
+                    Text::describeLineForError($expected)
+                );
+            }
+
+            $found = $sourceLines[$sourceIndex];
+            $matched = false;
+
+            foreach ($strategies as $strategy) {
+                $mapFn = $strategy->mapFn;
+
+                if ($mapFn($found) === $mapFn($expected)) {
+                    $matched = true;
+                    break;
+                }
+            }
+
+            if (!$matched) {
+                return self::formatContextMismatch(
+                    $contextIndex,
+                    $contextCount,
+                    $sourceIndex,
+                    $sourceLineCount,
+                    $expected,
+                    $found
+                );
+            }
+        }
+
+        return \sprintf(
+            'all %d context line(s) match individually from source line %d, but no single comparison strategy matched the full block; the source may contain extra lines between context lines, a different ordering, or the anchor selected the wrong occurrence',
+            $contextCount,
+            $startIndex + 1
+        );
+    }
+
+    private static function firstDifferingByte(string $expected, string $found): ?int
+    {
+        $expectedLength = \strlen($expected);
+        $foundLength = \strlen($found);
+        $sharedLength = \min($expectedLength, $foundLength);
+
+        for ($byteIndex = 0; $byteIndex < $sharedLength; $byteIndex += 1) {
+            if ($expected[$byteIndex] !== $found[$byteIndex]) {
+                return $byteIndex;
+            }
+        }
+
+        return $expectedLength === $foundLength ? null : $sharedLength;
+    }
+
+    private static function formatContextMismatch(
+        int $contextIndex,
+        int $contextCount,
+        int $sourceIndex,
+        int $sourceLineCount,
+        string $expected,
+        string $found
+    ): string {
+        $differenceByte = self::firstDifferingByte($expected, $found);
+        $differenceMessage = null === $differenceByte
+            ? 'byte data is identical, which should not happen for a mismatching line'
+            : \sprintf('first differing byte is offset %d', $differenceByte);
+
+        return \sprintf(
+            'first mismatching context line is %d of %d at source line %d of %d: expected %s; found %s; %s. The rendered values can look identical when they differ by invisible spaces, BOM, zero-width characters, tabs, line endings, or other Unicode code points',
+            $contextIndex + 1,
+            $contextCount,
+            $sourceIndex + 1,
+            $sourceLineCount,
+            Text::describeLineForError($expected, $differenceByte),
+            Text::describeLineForError($found, $differenceByte),
+            $differenceMessage
+        );
     }
 
     /**

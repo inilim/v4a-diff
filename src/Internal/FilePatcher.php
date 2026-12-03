@@ -7,8 +7,10 @@ namespace Inilim\V4A\Internal;
 use Inilim\Tool\File;
 use Inilim\Tool\FS;
 use Inilim\V4A\ApplyMode;
+use Inilim\V4A\Exception\DiffSyntaxException;
 use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\Parser;
+use Inilim\V4A\Types\ApplyDiffResult;
 use Inilim\V4A\Types\FileApplyResult;
 use Inilim\V4A\V4A;
 use Symfony\Component\Filesystem\Filesystem;
@@ -41,7 +43,7 @@ final class FilePatcher
 
             self::assertDirectoryExists($path, 'create');
 
-            $result = V4A::apply('', $diffText, ApplyMode::CREATE);
+            $result = self::applyStringForFile($path, '', $diffText, ApplyMode::CREATE);
 
             if (!$dryRun) {
                 AtomicFileWriter::write($path, $result->text, null);
@@ -67,7 +69,7 @@ final class FilePatcher
         $fileMode = AtomicFileWriter::detectMode($path);
 
         if (ApplyMode::DELETE === $mode) {
-            $result = V4A::apply($sourceText, $diffText, ApplyMode::DELETE);
+            $result = self::applyStringForFile($path, $sourceText, $diffText, ApplyMode::DELETE);
 
             if (!$dryRun) {
                 try {
@@ -104,7 +106,7 @@ final class FilePatcher
                 );
             }
 
-            $result = V4A::apply($sourceText, $diffText, ApplyMode::MOVE);
+            $result = self::applyStringForFile($path, $sourceText, $diffText, ApplyMode::MOVE);
 
             if ($path === $resolvedTarget) {
                 $written = self::writeIfChanged(
@@ -160,7 +162,7 @@ final class FilePatcher
             return new FileApplyResult($result, $path, $resolvedTarget, true, false, $dryRun);
         }
 
-        $result = V4A::apply($sourceText, $diffText, ApplyMode::UPDATE);
+        $result = self::applyStringForFile($path, $sourceText, $diffText, ApplyMode::UPDATE);
         $written = self::writeIfChanged(
             $path,
             $result->text,
@@ -171,6 +173,28 @@ final class FilePatcher
         );
 
         return new FileApplyResult($result, $path, $path, $written, false, $dryRun);
+    }
+
+    private static function applyStringForFile(
+        string $path,
+        string $sourceText,
+        string $diffText,
+        ApplyMode $mode
+    ): ApplyDiffResult {
+        try {
+            return V4A::apply($sourceText, $diffText, $mode);
+        } catch (DiffSyntaxException $exception) {
+            throw new DiffSyntaxException(
+                \sprintf(
+                    'file "%s" (%s operation): %s',
+                    $path,
+                    $mode->value,
+                    $exception->getMessage()
+                ),
+                0,
+                $exception
+            );
+        }
     }
 
     private static function assertDirectoryExists(string $path, string $operation): void
