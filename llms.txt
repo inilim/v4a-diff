@@ -1,0 +1,2305 @@
+# V4A Diff: Complete Library Instructions
+
+This file is the complete instruction manual for the PHP package `inilim/v4a-diff`.
+
+It is intended for developers and LLM agents that need to:
+
+- understand the V4A diff format;
+- apply patches to strings and files;
+- create, update, delete, and move files;
+- route multi-file patches;
+- generate patches from two texts or files;
+- preview changes with dry-run mode;
+- refine diffs for user interfaces;
+- understand matching, fuzzy fallback, result objects, exceptions, and safety rules.
+
+## 1. Package identity
+
+Package name:
+
+```text
+inilim/v4a-diff
+```
+
+Namespace root:
+
+```php
+Inilim\V4A
+```
+
+PHP requirement:
+
+```text
+PHP 8.4 or newer
+```
+
+Composer dependencies:
+
+```text
+inilim/tools
+symfony/filesystem
+```
+
+Composer development dependencies:
+
+```text
+phpunit/phpunit
+phpstan/phpstan
+```
+
+Installation:
+
+```bash
+composer require inilim/v4a-diff
+```
+
+The library is distributed under the MIT license.
+
+## 2. Main concepts
+
+V4A is a context-anchored text patch format and applicator.
+
+The central ideas are:
+
+- A patch is not applied by line number alone.
+- Source lines are located by anchors and context.
+- An anchor is a readable line that narrows the search region.
+- Context lines verify that the patch is being applied to the intended source region.
+- Deleted lines are part of context verification.
+- Added lines are never used for context verification.
+- The library normalizes line endings to LF.
+- The library supports both single-source patches and routed multi-file patches.
+- The library supports atomic file writes and best-effort transactional multi-file commits.
+- The library supports dry-run previews that do not write, delete, move, or create directories.
+
+The main public entry point is:
+
+```php
+Inilim\V4A\V4A
+```
+
+The main mode enum is:
+
+```php
+Inilim\V4A\ApplyMode
+```
+
+The line type constants are:
+
+```php
+Inilim\V4A\DiffLineType
+```
+
+The primary result types are:
+
+```php
+Inilim\V4A\Types\ApplyDiffResult
+Inilim\V4A\Types\DiffLine
+Inilim\V4A\Types\CharSegment
+Inilim\V4A\Types\FileApplyResult
+Inilim\V4A\Types\MultiFileApplyResult
+```
+
+The primary exception is:
+
+```php
+Inilim\V4A\Exception\DiffSyntaxException
+```
+
+## 3. Public API reference
+
+All methods of `Inilim\V4A\V4A` are static. The class cannot be instantiated.
+
+### 3.1 String API
+
+Apply a patch to a string:
+
+```php
+public static function apply(
+    ?string $sourceText,
+    ?string $diffText,
+    ApplyMode|string $mode = ApplyMode::UPDATE
+): ApplyDiffResult
+```
+
+Alias:
+
+```php
+public static function applyString(
+    ?string $sourceText,
+    ?string $diffText,
+    ApplyMode|string $mode = ApplyMode::UPDATE
+): ApplyDiffResult
+```
+
+Behavior:
+
+- `null` source is treated as an empty string.
+- `null` diff is treated as an empty string.
+- `$mode` may be an `ApplyMode` enum value or one of the strings `update`, `create`, `delete`, `move`.
+- `move` is treated as `update` by the string API.
+- The returned `source` property contains the normalized source text.
+- The returned `text` property contains the resulting text.
+- The returned `diff` property contains structured `DiffLine` objects.
+
+Basic example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$source = "Hello, world!\n";
+
+$diff = <<<'DIFF'
+@@ Hello, world!
+-Hello, world!
++Hello, V4A!
+DIFF;
+
+$result = V4A::apply($source, $diff, ApplyMode::UPDATE);
+
+echo $result->text;
+```
+
+The output is:
+
+```text
+Hello, V4A!
+```
+
+### 3.2 Diff refinement
+
+Refine a list of diff lines for intra-line change highlighting:
+
+```php
+public static function refine(mixed $diffLines): array
+```
+
+Behavior:
+
+- If `$diffLines` is not an array, an empty array is returned.
+- The expected element type is `Inilim\V4A\Types\DiffLine`.
+- Consecutive deletions followed by consecutive additions are paired.
+- Paired lines receive `segments`.
+- The resulting text is not changed by refinement.
+- It only augments `DiffLine` objects with character or grapheme segments.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$source = "alpha beta\n";
+$diff = <<<'DIFF'
+@@ alpha beta
+-alpha beta
++alpha gamma
+DIFF;
+
+$result = V4A::apply($source, $diff);
+$refined = V4A::refine($result->diff);
+
+foreach ($refined as $line) {
+    if (null === $line->segments) {
+        continue;
+    }
+
+    foreach ($line->segments as $segment) {
+        echo $segment->type . ': ' . $segment->value . PHP_EOL;
+    }
+}
+```
+
+### 3.3 Diff generation
+
+Generate a V4A patch from two strings:
+
+```php
+public static function generate(
+    ?string $sourceText,
+    ?string $targetText,
+    int $contextLines = 3
+): string
+```
+
+Alias:
+
+```php
+public static function generateString(
+    ?string $sourceText,
+    ?string $targetText,
+    int $contextLines = 3
+): string
+```
+
+Behavior:
+
+- `null` values are treated as empty strings.
+- If source and target are equal, an empty string is returned.
+- `$contextLines` is clamped to zero or greater.
+- The generated patch contains one or more hunks.
+- Each generated hunk starts with a line containing exactly `@@`.
+- Generated patches do not contain `*** Update File:` headers.
+- Use `generateFile()` if a file header is needed.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$source = "Hello, world!\n";
+$target = "Hello, V4A!\n";
+
+$patch = V4A::generate($source, $target);
+$result = V4A::apply($source, $patch);
+
+echo $result->text;
+```
+
+Generate a patch from two files:
+
+```php
+public static function generateFile(
+    string $sourcePath,
+    string $targetPath,
+    ?string $filePath = null,
+    int $contextLines = 3
+): string
+```
+
+Behavior:
+
+- Both source and target files must exist and be readable.
+- The generated patch is prefixed with a `*** Update File:` header.
+- If `$filePath` is `null` or an empty string, `$sourcePath` is used in the header.
+- If file contents are equal, an empty string is returned.
+- `$contextLines` controls how many context lines surround changes.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$patch = V4A::generateFile(
+    __DIR__ . '/old/Example.php',
+    __DIR__ . '/new/Example.php',
+    'src/Example.php',
+    3
+);
+
+echo $patch;
+```
+
+### 3.4 Single-file API
+
+Apply a patch to a file:
+
+```php
+public static function applyFile(
+    string $path,
+    string $diffText,
+    ApplyMode|string $mode = ApplyMode::UPDATE,
+    ?string $targetPath = null,
+    bool $dryRun = false
+): FileApplyResult
+```
+
+Alias:
+
+```php
+public static function applyToFile(
+    string $path,
+    string $diffText,
+    ApplyMode|string $mode = ApplyMode::UPDATE,
+    ?string $targetPath = null,
+    bool $dryRun = false
+): FileApplyResult
+```
+
+Preview a patch for a file without committing changes:
+
+```php
+public static function previewFile(
+    string $path,
+    string $diffText,
+    ApplyMode|string $mode = ApplyMode::UPDATE,
+    ?string $targetPath = null
+): FileApplyResult
+```
+
+`previewFile()` is equivalent to:
+
+```php
+V4A::applyFile($path, $diffText, $mode, $targetPath, true)
+```
+
+### 3.5 Multi-file API
+
+Apply a routed multi-file patch:
+
+```php
+public static function applyFiles(
+    string $diffText,
+    string $basePath = '.',
+    bool $dryRun = false
+): MultiFileApplyResult
+```
+
+Aliases:
+
+```php
+public static function applyPatch(
+    string $diffText,
+    string $basePath = '.',
+    bool $dryRun = false
+): MultiFileApplyResult
+```
+
+```php
+public static function applyMultiFile(
+    string $diffText,
+    string $basePath = '.',
+    bool $dryRun = false
+): MultiFileApplyResult
+```
+
+Preview a routed multi-file patch:
+
+```php
+public static function previewFiles(
+    string $diffText,
+    string $basePath = '.'
+): MultiFileApplyResult
+```
+
+Aliases:
+
+```php
+public static function previewPatch(
+    string $diffText,
+    string $basePath = '.'
+): MultiFileApplyResult
+```
+
+```php
+public static function previewMultiFile(
+    string $diffText,
+    string $basePath = '.'
+): MultiFileApplyResult
+```
+
+`previewFiles()` is equivalent to:
+
+```php
+V4A::applyFiles($diffText, $basePath, true)
+```
+
+## 4. Apply modes
+
+The mode enum is:
+
+```php
+namespace Inilim\V4A;
+
+enum ApplyMode: string
+{
+    case CREATE = 'create';
+    case DELETE = 'delete';
+    case MOVE = 'move';
+    case UPDATE = 'update';
+}
+```
+
+Valid string values:
+
+```text
+create
+delete
+move
+update
+```
+
+An invalid string passed to `ApplyMode::from()` or normalized through the public API raises `ValueError`.
+
+### 4.1 UPDATE
+
+String API:
+
+- Parses an update patch.
+- Applies hunks to the source.
+- Returns the updated text and structured diff.
+
+File API:
+
+- The source file must already exist.
+- The file is written only if the resulting text differs from the original text.
+- Existing file permissions are preserved.
+- If the result is identical, `written` is `false`.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$diff = <<<'DIFF'
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+DIFF;
+
+$result = V4A::applyFile(
+    __DIR__ . '/src/Greeter.php',
+    $diff,
+    ApplyMode::UPDATE
+);
+```
+
+### 4.2 CREATE
+
+String API:
+
+- Builds text from patch lines prefixed with `+`.
+- The source text is not used to compute the resulting text.
+- The original normalized source is still available through `$result->source`.
+- Every meaningful line in a create patch must start with `+`.
+- A line containing only `+` creates an empty line.
+- A raw empty line is not a valid create content line in the string parser.
+- The destination directory requirement applies to the file API, not to pure string creation.
+
+File API:
+
+- The target file must not already exist.
+- The destination directory must already exist and be writable for single-file creation.
+- The file is created even if the generated text is empty.
+- `written` is `true`.
+- `deleted` is `false`.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$result = V4A::applyFile(
+    __DIR__ . '/generated/Greeter.php',
+    <<<'DIFF'
++<?php
++
++declare(strict_types=1);
++
++final class Greeter
++{
++}
+DIFF,
+    ApplyMode::CREATE
+);
+```
+
+The directory `generated` must already exist for this single-file call.
+
+### 4.3 DELETE
+
+String API:
+
+- The diff content is ignored.
+- The entire source text is represented as deleted lines.
+- The resulting text is an empty string.
+- The returned diff contains `delete` lines for the source lines.
+- No diff syntax validation is performed because the diff is ignored.
+
+File API:
+
+- The source file must exist.
+- The entire file is deleted.
+- The diff content is ignored.
+- `written` is `false`.
+- `deleted` is `true`.
+- `targetPath` is `null`.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$result = V4A::applyFile(
+    __DIR__ . '/generated/Greeter.php',
+    '',
+    ApplyMode::DELETE
+);
+
+var_dump($result->deleted);
+```
+
+The output is:
+
+```text
+bool(true)
+```
+
+### 4.4 MOVE
+
+String API:
+
+- `MOVE` is handled as `UPDATE`.
+- There is no target path at the string level.
+- A `*** Move to:` line is discarded as an envelope header in the single-source string API.
+
+File API:
+
+- The source file must exist.
+- The patch is applied as an update.
+- The file is moved to a target path.
+- The target path is resolved from `$targetPath` if it is non-null and non-empty.
+- Otherwise, the first `*** Move to:` line in the patch is used.
+- If neither source provides a target, `RuntimeException` is thrown.
+- If the target path equals the source path, the operation is performed as an update rather than a real move.
+- If the target path differs from the source path, the target file must not already exist.
+- The target destination directory must already exist and be writable for the single-file API.
+- Existing source file permissions are applied to the moved target.
+- If writing the target succeeds but deleting the source fails, the library attempts to remove the target copy and throws `RuntimeException`.
+- `written` is `true` when a different target path is used.
+- `deleted` remains `false` for a move. The move is represented by `targetPath`.
+
+Pure move example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$result = V4A::applyFile(
+    __DIR__ . '/src/Legacy.php',
+    '',
+    ApplyMode::MOVE,
+    __DIR__ . '/src/Modern.php'
+);
+```
+
+Move with changes using a patch header:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$result = V4A::applyFile(
+    __DIR__ . '/src/Legacy.php',
+    <<<'DIFF'
+*** Move to: src/Modern.php
+@@ final class Legacy
+-final class Legacy
++final class Modern
+DIFF,
+    ApplyMode::MOVE
+);
+```
+
+The `$targetPath` parameter takes precedence over a `*** Move to:` line when it is non-null and non-empty.
+
+## 5. V4A patch format
+
+A patch is composed of sections.
+
+A section consists of:
+
+- an optional anchor group;
+- hunk lines;
+- an optional `*** End of File` marker for the section.
+
+### 5.1 Hunk line prefixes
+
+| Prefix | Meaning | Participates in context search |
+| --- | --- | --- |
+| space | Context line | yes |
+| `-` | Deleted line | yes, as expected source content |
+| `+` | Added line | no |
+| empty raw line | Empty context line in update mode | yes |
+
+Important rules:
+
+- A context line must start with a single space or be an empty raw line.
+- A deleted line must start with `-`.
+- An added line must start with `+`.
+- A line with any other prefix raises `DiffSyntaxException` during update parsing.
+- Added lines are ignored when matching context.
+- Deleted lines are included in context verification.
+- The content of a deleted line in the patch must match the source under the configured fuzzy strategies.
+- In create mode, every meaningful line must start with `+`.
+- In create mode, use `+` alone for an empty line.
+- To add an empty line in any mode, use `+`.
+- To delete an empty line in update mode, use `-`.
+- To keep an empty line as context in update mode, use a line containing one space or a raw empty line.
+
+### 5.2 Basic update patch
+
+```diff
+@@ class Greeter
+-class Greeter
++final class Greeter
+```
+
+Meaning:
+
+- Find the anchor line `class Greeter`.
+- Use the deleted line `class Greeter` as both a deletion and expected context.
+- Replace it with `final class Greeter`.
+
+### 5.3 Headerless patch
+
+The first section may start directly with context lines, without an anchor:
+
+```diff
+ class Greeter
+-{
++{
+```
+
+For a single-section patch this is valid when the context can be found from the current source cursor.
+
+For later sections, use `@@` or `@@ <anchor>` as a section boundary.
+
+### 5.4 Anchors
+
+Anchor line syntax:
+
+```text
+@@ <anchor text>
+```
+
+An anchor-only boundary:
+
+```text
+@@
+```
+
+Rules:
+
+- `@@` alone marks a section boundary or participates in an anchor stack.
+- `@@ <text>` searches for a reference line with the given anchor text.
+- The space after `@@` is required when anchor text is supplied.
+- Use `@@` and `@@ <text>` exactly. Do not write `@@text`.
+- The first section may omit an anchor.
+- Later sections need an anchor marker or a bare `@@` boundary.
+- A single exact anchor must be unique enough. If an exact anchor occurs more than once, the library raises `DiffSyntaxException` and asks for more context or a stacked anchor.
+- Anchor matching tries exact matching first, then trimmed matching, then Unicode-normalized matching.
+- If no anchor equality is found, the matcher also supports a prefix fallback for an anchor line.
+- A missing anchor may be tolerated when there is only one anchor marker and the anchor is advisory.
+- In a consecutive stack with more than one anchor marker, non-empty anchors are required to match. A missing required anchor raises `DiffSyntaxException`.
+- Empty `@@` entries are counted as anchor markers by the current parser but do not contribute anchor text.
+- Stacked anchors narrow the search before context is matched.
+
+Stacked anchor example:
+
+```diff
+@@ class Greeter
+@@ public function greet
+-    return 'hi';
++    return 'hello';
+```
+
+The matcher finds the first anchor, then searches for the second anchor after it. The following hunk context is then matched from the final matched anchor position.
+
+### 5.5 Context search
+
+Context matching uses the full sequence of context and deleted lines for a section.
+
+Matching order for context:
+
+1. Exact line equality.
+2. Ignoring trailing whitespace.
+3. Collapsing repeated whitespace.
+4. Trimming leading and trailing whitespace.
+5. Unicode normalization and typographic character replacement.
+
+The first successful strategy is used.
+
+Matching order for anchors:
+
+1. Exact line equality.
+2. Trimming leading and trailing whitespace.
+3. Unicode normalization and typographic character replacement.
+4. Prefix fallback when no full-line anchor equality is found.
+
+Exact matching is always tried before fuzzy matching.
+
+Fuzzy matching can tolerate:
+
+- trailing whitespace differences;
+- repeated whitespace differences;
+- leading and trailing whitespace differences;
+- typographic quotes;
+- typographic dashes;
+- ellipsis characters represented by three periods;
+- non-breaking spaces and narrow spaces;
+- several Unicode space variants;
+- Unicode normalization forms when the `intl` extension is available.
+
+The `intl` extension is recommended but not required. If `Normalizer` is unavailable, the library still works with its replacement table and fallback routines.
+
+### 5.6 End-of-file marker
+
+A section can be followed by:
+
+```text
+*** End of File
+```
+
+This marker tells the matcher to search for the context closer to the end of the source file first.
+
+Behavior:
+
+- The library first attempts matching in a window near the end of the source.
+- If that fails, it falls back to the normal forward search with an additional fuzzy penalty.
+- The marker is consumed by the parser.
+- The marker is not a multi-file routing header.
+
+Example:
+
+```diff
+@@ return $result;
+-return $result;
++return $normalizedResult;
+*** End of File
+```
+
+### 5.7 Envelope headers and compatibility lines
+
+The following envelope lines are recognized:
+
+```text
+*** Begin Patch
+*** End Patch
+*** Add File: path/to/file
+*** Delete File: path/to/file
+*** Update File: path/to/file
+*** Move to: path/to/new-file
+--- a/path/to/file
++++ b/path/to/file
+\ No newline at end of file
+```
+
+Single-source API behavior:
+
+- `*** Begin Patch` and `*** End Patch` are discarded.
+- `*** Add File:`, `*** Delete File:`, `*** Update File:`, and `*** Move to:` are discarded as compatibility wrappers.
+- `--- a/` and `+++ b/` file headers are discarded.
+- A backslash variant of `--- a\` and `+++ b\` is also recognized by the envelope filter.
+- `\ No newline at end of file` is accepted and ignored.
+- File routing does not happen in `V4A::apply()`, `V4A::applyString()`, `V4A::applyFile()`, or `V4A::applyToFile()`.
+- Use the multi-file API for automatic routing.
+
+Multi-file API behavior:
+
+- `*** Add File:` creates a file.
+- `*** Delete File:` deletes a file.
+- `*** Update File:` updates a file.
+- `*** Move to:` moves the current update target.
+- `*** Begin Patch` and `*** End Patch` are optional and ignored.
+- `--- a/` and `+++ b/` lines inside an update body are stripped by the single-source applier when that file body is applied.
+
+### 5.8 Line endings
+
+The library normalizes line endings to LF.
+
+Behavior:
+
+- CRLF input is accepted.
+- Parsed source text, patch results, and result text use LF.
+- The resulting text never intentionally preserves CRLF byte-for-byte.
+- This intentionally differs from OpenAI's `applyDiff` behavior, which preserves CRLF byte-for-byte.
+- The `source` field of `ApplyDiffResult` contains the normalized source text, not the original bytes.
+- The internal newline normalizer also converts literal backslash sequences for carriage return plus line feed and literal backslash plus `n` into LF in the current implementation. Do not use this as a general escaping feature.
+
+### 5.9 Empty lines and trailing newlines
+
+The library splits text with `explode("\n", $text)`.
+
+Consequences:
+
+- A trailing newline in the input creates a final empty line in the line array.
+- An empty string produces one empty line in the line array.
+- Result text is rebuilt with `implode("\n", $outputLines)`.
+- The library does not automatically append a newline.
+- The library does not automatically remove a trailing newline.
+- The `\ No newline at end of file` service line is ignored.
+- To create an empty line in create mode, include a `+` line.
+- To create a final trailing newline in create mode, include a final `+` line after the last content line.
+
+## 6. Single-source application details
+
+### 6.1 UPDATE with an empty patch
+
+An empty update patch succeeds.
+
+The resulting text equals the source text.
+
+The structured diff contains the source lines as `equal` lines.
+
+### 6.2 CREATE with an empty patch
+
+An empty create patch produces an empty string.
+
+The structured diff contains no added lines.
+
+### 6.3 DELETE behavior
+
+DELETE mode ignores the patch text and returns empty text.
+
+The structured diff contains deleted lines representing the source.
+
+The diff content is not parsed or validated in DELETE mode.
+
+### 6.4 MOVE behavior in the string API
+
+MOVE mode is handled as UPDATE.
+
+A `*** Move to:` line is discarded by the envelope filter.
+
+No file is moved by the string API.
+
+### 6.5 Applying chunks
+
+After parsing a patch, the library applies parsed chunks in order.
+
+For every chunk:
+
+- unchanged source lines before the chunk are copied as equal lines;
+- deleted source lines are skipped in the output;
+- deleted lines are represented in the structured diff;
+- inserted lines are appended to the output;
+- inserted lines are represented in the structured diff;
+- remaining source lines after all chunks are copied as equal lines.
+
+Validation detects:
+
+- a chunk that starts beyond the source line count;
+- a chunk that overlaps with an already applied chunk.
+
+These conditions raise `RangeException`.
+
+### 6.6 Structured diff order
+
+The structured diff generally contains:
+
+- equal lines before a change;
+- deleted lines for the change;
+- added lines for the change;
+- equal lines after the change.
+
+Line numbers are one-based.
+
+For a `DiffLine`:
+
+- `oldLine` is the source line number or `null`.
+- `newLine` is the result line number or `null`.
+- Equal lines have both numbers.
+- Deleted lines have `oldLine` and `null` for `newLine`.
+- Added lines have `null` for `oldLine` and `newLine`.
+- After insertions and deletions, equal lines can have different old and new line numbers.
+
+## 7. File API details
+
+The single-file API is implemented by `Inilim\V4A\Internal\FilePatcher`.
+
+### 7.1 Existence rules
+
+For UPDATE:
+
+- The source file must exist.
+
+For CREATE:
+
+- The target file must not exist.
+- The destination directory must exist and be writable.
+
+For DELETE:
+
+- The source file must exist.
+
+For MOVE:
+
+- The source file must exist.
+- If the target path differs, the target file must not exist.
+- If the target path differs, the target destination directory must exist and be writable.
+- If the target path equals the source path, the operation is treated as UPDATE.
+
+### 7.2 Dry-run behavior
+
+Dry-run validates parsing and in-memory application but does not change the filesystem.
+
+Dry-run does not:
+
+- write files;
+- delete files;
+- move files;
+- create missing directories.
+
+Dry-run still:
+
+- reads source files;
+- checks source existence;
+- checks target existence for relevant modes;
+- checks destination directories where the normal mode would require them;
+- parses patches;
+- computes resulting text;
+- computes structured diffs;
+- returns planned result flags.
+
+Dry-run does not execute the final multi-file commit.
+
+Consequently, commit-time failures are outside preview:
+
+- permission changes after preview;
+- concurrent modifications;
+- unavailable filesystems;
+- rename failures;
+- deletion failures during commit;
+- directory creation failures during commit.
+
+### 7.3 Atomic writing
+
+Atomic file writes are implemented by `Inilim\V4A\Internal\AtomicFileWriter`.
+
+Behavior:
+
+- A temporary file is created in the same directory as the destination.
+- Content is written in a loop until all bytes are written.
+- The temporary stream is flushed.
+- `fsync` is used when available.
+- The temporary file is chmodded.
+- The temporary file is renamed over the destination using Symfony Filesystem `rename`.
+- The temporary file is removed if an error occurs.
+- If the destination directory is missing inside the low-level writer, it attempts to create the directory.
+- Single-file operations perform their own destination directory checks before writing.
+- Multi-file operations create missing destination directories during commit.
+
+Permissions:
+
+- For UPDATE and MOVE, the mode of the existing source file is preserved.
+- For CREATE, the new file mode is computed as `0666 & ~umask()`.
+- Multi-file directory creation uses `0777` with the process umask applying.
+
+### 7.4 File result semantics
+
+`FileApplyResult` flags:
+
+- `written` is `true` if the file was written or would be written in dry-run mode.
+- `written` is `false` for an UPDATE with no content changes.
+- `written` is `false` for a no-op MOVE to the same path with no content changes.
+- `written` is `false` for DELETE.
+- `written` is `true` for CREATE, even when the created file is empty.
+- `written` is `true` for a MOVE to a different target.
+- `deleted` is `true` only for DELETE mode or its dry-run preview.
+- `deleted` is `false` for MOVE, even though the source file is removed.
+- `dryRun` is `true` when no filesystem changes were made.
+- `targetPath` describes the new path for MOVE.
+- `targetPath` is the same as `sourcePath` for a no-op MOVE to the same path.
+- `targetPath` is `null` for DELETE.
+
+## 8. Multi-file patch routing
+
+The multi-file API is implemented by `Inilim\V4A\Internal\MultiFilePatcher`.
+
+It routes patch sections by file headers.
+
+### 8.1 Supported routing headers
+
+Create a file:
+
+```text
+*** Add File: path/to/file.php
+```
+
+Delete a file:
+
+```text
+*** Delete File: path/to/file.php
+```
+
+Update a file:
+
+```text
+*** Update File: path/to/file.php
+```
+
+Move an updated file:
+
+```text
+*** Move to: path/to/new-file.php
+```
+
+`*** Begin Patch` and `*** End Patch` are optional.
+
+Example:
+
+```diff
+*** Begin Patch
+*** Update File: src/Greeter.php
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+*** Add File: src/GreeterInterface.php
++<?php
++
++namespace App;
++
++interface GreeterInterface
++{
++}
+*** Delete File: src/LegacyGreeter.php
+*** Update File: src/OldGreeter.php
+*** Move to: src/NewGreeter.php
+@@ final class OldGreeter
+-final class OldGreeter
++final class NewGreeter
+*** End Patch
+```
+
+### 8.2 Add file sections
+
+An `*** Add File:` section creates a file from `+` lines.
+
+Rules:
+
+- Every content line must start with `+`.
+- A blank line in the new file is represented by a line containing `+`.
+- Trailing empty separator lines after the section body are trimmed before create parsing.
+- An internal raw empty line inside an add section is not valid create content and raises `DiffSyntaxException`.
+- The file must not exist in the current virtual filesystem state when the operation is prepared.
+- Missing destination directories are created during commit.
+- The file is considered written in the result, including dry-run.
+
+Example:
+
+```diff
+*** Add File: src/Generated.php
++<?php
++
++declare(strict_types=1);
++
++final class Generated
++{
++}
+```
+
+### 8.3 Delete file sections
+
+A `*** Delete File:` section removes the file.
+
+Rules:
+
+- The file must exist in the current virtual filesystem state.
+- The body of a delete section is ignored.
+- Missing destination directories are irrelevant.
+- The result has `deleted` set to `true`.
+- The result has `written` set to `false`.
+
+Example:
+
+```diff
+*** Delete File: src/Legacy.php
+```
+
+### 8.4 Update file sections
+
+An `*** Update File:` section applies the following hunk body to an existing file.
+
+Rules:
+
+- The file must exist in the current virtual filesystem state.
+- Missing destination directories are created during commit.
+- The body is parsed with the single-source UPDATE parser.
+- If the resulting content equals the current virtual content, `written` is `false`.
+- If the resulting content differs, `written` is `true`.
+
+Example:
+
+```diff
+*** Update File: src/Greeter.php
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+```
+
+### 8.5 Move sections
+
+A `*** Move to:` line is associated with an `*** Update File:` section.
+
+Canonical form:
+
+```diff
+*** Update File: src/Old.php
+*** Move to: src/New.php
+@@ final class Old
+-final class Old
++final class New
+```
+
+Compatibility form with the move marker before the update header:
+
+```diff
+*** Move to: src/New.php
+*** Update File: src/Old.php
+@@ final class Old
+-final class Old
++final class New
+```
+
+Rules:
+
+- A move marker is only valid with an update section.
+- A conflicting duplicate move target raises `DiffSyntaxException`.
+- A move marker with no following update section raises `DiffSyntaxException`.
+- A move marker attached to an add or delete section raises `DiffSyntaxException`.
+- If the target equals the source, the operation behaves like UPDATE.
+- If the target differs, the target must not exist in the current virtual filesystem state.
+- The source is removed from the virtual filesystem and the target is written.
+- The source file mode is preserved for the target.
+- The result has `targetPath` set to the new path.
+- The result has `written` set to `true` for a different target.
+- The result has `deleted` set to `false` for a move.
+
+### 8.6 Path resolution
+
+Relative paths are resolved against `$basePath`.
+
+Absolute paths are preserved.
+
+Base path details:
+
+- An empty `$basePath` is stored as `'.'`.
+- A base path equal to `'.'` leaves relative paths unchanged.
+- Otherwise the resolved path is formed by trimming separators and appending the relative path with a directory separator.
+- Paths are not canonicalized with `realpath`.
+- `..` and `.` inside patch paths are not normalized by the library.
+- Symfony Filesystem `Path::isAbsolute()` determines whether a path is absolute.
+
+Path resolution examples:
+
+| Base path | Patch path | Resolved path shape |
+| --- | --- | --- |
+| `.` | `src/File.php` | `src/File.php` |
+| `/project` | `src/File.php` | `/project/src/File.php` |
+| `/project` | `/tmp/File.php` | `/tmp/File.php` |
+| empty string | `src/File.php` | `src/File.php` |
+
+### 8.7 Operation order and virtual filesystem
+
+All operations are parsed before file changes are committed.
+
+The multi-file applier uses an in-memory virtual filesystem.
+
+Consequences:
+
+- Later operations see the virtual effects of earlier operations.
+- A file created by an earlier section can be updated by a later section in the same patch.
+- A file can be moved through multiple sections when the order is valid.
+- A target that already exists in the current virtual state is rejected for add or move.
+- A source that does not exist in the current virtual state is rejected for update, delete, or move.
+- All validation and content application happen before any disk write.
+
+### 8.8 Commit and rollback
+
+Commit behavior:
+
+- Changed existing files are written.
+- New files are written.
+- Missing destination directories are created.
+- Deleted files are removed after writes are processed.
+- Writes are processed before deletes.
+- State comparison checks existence, content, and mode.
+
+Rollback behavior on failure:
+
+- Files that originally existed are restored with original content and mode.
+- Files that did not originally exist and were created during commit are removed.
+- Created directories are removed in reverse order when empty.
+- Rollback is best effort.
+- Rollback is not an operating-system filesystem snapshot.
+- No built-in file locking is provided.
+- If rollback itself fails, a `RuntimeException` reports that rollback was incomplete.
+- Use external synchronization for concurrent changes.
+
+### 8.9 Multi-file dry-run
+
+Use:
+
+```php
+V4A::previewFiles($patch, __DIR__)
+```
+
+or:
+
+```php
+V4A::applyFiles($patch, __DIR__, true)
+```
+
+Behavior:
+
+- No write, delete, move, or directory creation is performed.
+- Patch parsing and virtual file operations are still validated.
+- Result flags describe planned changes.
+- Commit-time filesystem errors are not executed or detected.
+- The top-level `dryRun` flag is `true`.
+- Every `FileApplyResult` inside `files` has `dryRun` set to `true`.
+
+## 9. Structured diff generation details
+
+The generator is implemented by `Inilim\V4A\Internal\DiffGenerator`.
+
+It builds patches with these properties:
+
+- The source and target are normalized before comparison.
+- Equal normalized texts produce an empty string.
+- The diff algorithm is line based.
+- The generator uses a Myers-style edit sequence.
+- Hunk context is controlled by `$contextLines`.
+- Hunk context is merged when changes are close.
+- Pure insertion hunks are expanded to include an adjacent equal line when available.
+- Each hunk begins with a line containing exactly `@@`.
+- Generated hunks do not include anchor text.
+- Generated lines use leading space for context, `-` for deletion, and `+` for insertion.
+- Generated patches do not include file headers unless `generateFile()` is used.
+- Generated patches do not include `*** Begin Patch` or `*** End Patch`.
+- Generated patch text does not end with an extra appended newline produced by the generator itself.
+- If a trailing empty line exists in the compared texts, it is represented as a context empty line in the hunk.
+
+## 10. Diff refinement details
+
+The refiner is implemented by `Inilim\V4A\Internal\Refiner`.
+
+It processes arrays of `DiffLine` objects.
+
+Refinement rules:
+
+- Consecutive `delete` lines followed by consecutive `add` lines are grouped.
+- Deletions and additions are paired by position up to the smaller count.
+- Each pair is split into grapheme-level segments.
+- Common prefixes and suffixes are detected.
+- The middle of paired lines is diffed with a longest common subsequence algorithm.
+- Adjacent segments of the same type are merged.
+- A deletion line receives segments with addition segments removed.
+- An addition line receives segments with deletion segments removed.
+- Equal segments are retained on both sides.
+- Unpaired deletion lines remain without generated segments.
+- Unpaired addition lines remain without generated segments.
+- Equal lines and other non-paired lines are passed through unchanged.
+- Refinement does not alter the resulting text.
+- Refinement only adds or replaces `segments`.
+
+`CharSegment` types are:
+
+```text
+add
+delete
+equal
+```
+
+## 11. Result objects
+
+### 11.1 ApplyDiffResult
+
+Namespace:
+
+```php
+Inilim\V4A\Types\ApplyDiffResult
+```
+
+Properties:
+
+```php
+public readonly string $text;
+public readonly array $diff;
+public readonly string $source;
+```
+
+`text` is the resulting text.
+
+`diff` is an array of `Inilim\V4A\Types\DiffLine`.
+
+`source` is the normalized source text.
+
+Method:
+
+```php
+public function toArray(): array
+```
+
+Returned structure:
+
+```php
+[
+    'text' => 'resulting text',
+    'diff' => [
+        [
+            'type' => 'equal',
+            'value' => 'line text',
+            'oldLine' => 1,
+            'newLine' => 1,
+        ],
+    ],
+    'source' => 'normalized source text',
+]
+```
+
+### 11.2 DiffLine
+
+Namespace:
+
+```php
+Inilim\V4A\Types\DiffLine
+```
+
+Properties:
+
+```php
+public readonly string $type;
+public readonly string $value;
+public readonly ?int $oldLine;
+public readonly ?int $newLine;
+public readonly ?array $segments;
+```
+
+`type` is one of:
+
+```php
+Inilim\V4A\DiffLineType::ADD;
+Inilim\V4A\DiffLineType::DELETE;
+Inilim\V4A\DiffLineType::EQUAL;
+```
+
+The string values are:
+
+```text
+add
+delete
+equal
+```
+
+`value` is the line content without the diff prefix.
+
+`oldLine` is a one-based source line number or `null`.
+
+`newLine` is a one-based result line number or `null`.
+
+`segments` is `null` or an array of `CharSegment`.
+
+Method:
+
+```php
+public function toArray(): array
+```
+
+The `segments` key appears only when `segments` is not `null`.
+
+### 11.3 CharSegment
+
+Namespace:
+
+```php
+Inilim\V4A\Types\CharSegment
+```
+
+Properties:
+
+```php
+public readonly string $type;
+public readonly string $value;
+```
+
+`type` is `add`, `delete`, or `equal`.
+
+Method:
+
+```php
+public function toArray(): array
+```
+
+Returned structure:
+
+```php
+[
+    'type' => 'equal',
+    'value' => 'fragment',
+]
+```
+
+### 11.4 FileApplyResult
+
+Namespace:
+
+```php
+Inilim\V4A\Types\FileApplyResult
+```
+
+Properties:
+
+```php
+public readonly ApplyDiffResult $result;
+public readonly string $sourcePath;
+public readonly ?string $targetPath;
+public readonly bool $written;
+public readonly bool $deleted;
+public readonly bool $dryRun;
+```
+
+There is no `toArray()` method on `FileApplyResult`.
+
+Use the properties directly, or use `MultiFileApplyResult::toArray()` for multi-file output.
+
+### 11.5 MultiFileApplyResult
+
+Namespace:
+
+```php
+Inilim\V4A\Types\MultiFileApplyResult
+```
+
+Properties:
+
+```php
+public readonly array $files;
+public readonly string $diff;
+public readonly string $basePath;
+public readonly bool $dryRun;
+```
+
+`files` is an array of `FileApplyResult`.
+
+`diff` is the original multi-file patch text passed to the method.
+
+`basePath` is the resolved base path. An empty input base path becomes `'.'`.
+
+Method:
+
+```php
+public function toArray(): array
+```
+
+Returned structure contains:
+
+- `files`: an array of per-file structures;
+- `diff`: original patch text;
+- `basePath`: resolved base path;
+- `dryRun`: top-level dry-run flag.
+
+Each per-file structure contains:
+
+- `result`: `ApplyDiffResult::toArray()` output;
+- `sourcePath`;
+- `targetPath`;
+- `written`;
+- `deleted`;
+- `dryRun`.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$result = V4A::apply(
+    "Hello, world!\n",
+    <<<'DIFF'
+@@ Hello, world!
+-Hello, world!
++Hello, V4A!
+DIFF
+);
+
+print_r($result->toArray());
+```
+
+## 12. Exceptions and errors
+
+### 12.1 DiffSyntaxException
+
+Namespace:
+
+```php
+Inilim\V4A\Exception\DiffSyntaxException
+```
+
+Extends:
+
+```php
+InvalidArgumentException
+```
+
+Raised for invalid patch syntax or patch resolution problems, including:
+
+- missing `+` prefix in create mode;
+- unexpected line prefix in update mode;
+- unexpected marker line;
+- empty section;
+- unknown file header in multi-file routing;
+- missing file path in a file header;
+- invalid anchor requirement;
+- ambiguous exact single anchor;
+- missing required stacked anchor;
+- unmatched context;
+- failed end-of-file context and fallback;
+- move marker misuse in multi-file routing;
+- conflicting move targets;
+- missing move target path.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\Exception\DiffSyntaxException;
+use Inilim\V4A\V4A;
+
+try {
+    $result = V4A::apply(
+        "Hello\n",
+        <<<'DIFF'
+@@ Missing
+-Missing
++Present
+DIFF
+    );
+} catch (DiffSyntaxException $exception) {
+    echo $exception->getMessage();
+}
+```
+
+### 12.2 RuntimeException
+
+Raised for filesystem and operation failures, including:
+
+- source file does not exist;
+- file already exists;
+- target file already exists;
+- destination directory does not exist;
+- destination directory is not writable;
+- unable to create directory;
+- unable to read file;
+- unable to write temporary file;
+- unable to flush temporary file;
+- unable to set permissions;
+- unable to replace file;
+- unable to delete file;
+- move target path is missing;
+- failed multi-file transaction;
+- incomplete rollback.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+try {
+    $result = V4A::applyFile(
+        __DIR__ . '/missing/example.php',
+        '',
+        ApplyMode::UPDATE
+    );
+} catch (RuntimeException $exception) {
+    echo $exception->getMessage();
+}
+```
+
+### 12.3 RangeException
+
+Raised when a parsed chunk cannot be applied to the source:
+
+- chunk starts beyond the source line count;
+- chunk overlaps with an already applied chunk.
+
+### 12.4 ValueError
+
+Raised by enum parsing when an invalid string mode is provided.
+
+Valid mode strings are:
+
+```text
+create
+delete
+move
+update
+```
+
+## 13. Matching rules and reliability
+
+### 13.1 Anchor matching
+
+Anchors are searched with the following practical priority:
+
+1. Exact equality.
+2. Trimmed equality.
+3. Unicode-normalized equality.
+4. Prefix fallback when no full-line anchor match exists.
+
+For a single exact anchor, ambiguity is checked. If multiple exact occurrences exist, the operation raises `DiffSyntaxException`.
+
+Use stacked anchors when the anchor line alone is not unique:
+
+```diff
+@@ final class Greeter
+@@ public function greet
+-    return 'hi';
++    return 'hello';
+```
+
+### 13.2 Context matching
+
+Context includes:
+
+- context lines;
+- deleted lines.
+
+Added lines do not participate.
+
+The matcher tries exact and increasingly fuzzy strategies. The first matching strategy wins.
+
+Implications:
+
+- A patch can apply despite whitespace or typographic differences.
+- A patch can fail if repeated context is ambiguous or absent.
+- Fuzzy matching does not replace business-level validation.
+- If the same source fragment occurs multiple times, include enough surrounding context.
+- Use a unique anchor and several context lines for reliable edits in large files.
+
+### 13.3 End-of-file matching
+
+The `*** End of File` marker is useful when editing the final lines of a file.
+
+It prioritizes a match near the end.
+
+If no match is found near the end, the normal forward search is attempted with an additional fuzzy penalty.
+
+## 14. Safety guarantees and limitations
+
+### 14.1 Single-file safety
+
+Single-file writes are atomic.
+
+The library:
+
+- writes to a temporary file in the destination directory;
+- flushes and syncs when available;
+- sets permissions;
+- renames the temporary file into place;
+- removes the temporary file on failure.
+
+### 14.2 Multi-file safety
+
+Multi-file changes are prepared in memory first.
+
+The final commit:
+
+- writes changed and created files;
+- creates missing directories;
+- removes deleted files after writes;
+- rolls back best effort on failure.
+
+The commit is not an OS-level transaction.
+
+There is no built-in file locking.
+
+Use external locking or synchronization for concurrent writes.
+
+### 14.3 Directory rules
+
+Single-file API:
+
+- CREATE requires the destination directory to exist and be writable.
+- MOVE to a different path requires the destination directory to exist and be writable.
+- UPDATE writes only when content changes and requires the source file and its directory to be present through normal source existence.
+- DELETE requires the source file to exist.
+
+Multi-file API:
+
+- Missing destination directories are created automatically during commit.
+- Dry-run does not create directories.
+- Directory creation is rolled back when possible.
+
+### 14.4 Line ending limitations
+
+CRLF is not preserved byte-for-byte.
+
+All results use LF.
+
+Do not use this library when exact byte-level CRLF preservation is required.
+
+### 14.5 Diff syntax limitations
+
+- V4A is context and anchor based, not traditional unified diff line-number based.
+- A single-source call does not route file headers.
+- `*** Move to:` is meaningful only with an update section in the multi-file API.
+- DELETE ignores diff content.
+- The service line `\ No newline at end of file` is accepted but ignored.
+- An empty update patch succeeds but does not change text.
+- Missing destination directories are not created by the single-file API.
+- The library does not infer project structure.
+- The library does not perform semantic code validation.
+- The library stores full texts and diffs in memory.
+- The library does not lock files.
+- Multi-file rollback is best effort.
+- Dry-run does not execute commit-time filesystem operations.
+
+## 15. Practical patch authoring guide
+
+When writing patches for this library:
+
+1. Choose the correct API.
+   - Use `V4A::apply()` for a single string.
+   - Use `V4A::applyFile()` for a single file.
+   - Use `V4A::applyFiles()` for routed multi-file patches.
+
+2. Choose the correct mode.
+   - Use `UPDATE` to modify existing text.
+   - Use `CREATE` to build a new file from `+` lines.
+   - Use `DELETE` to remove an entire file.
+   - Use `MOVE` with the file API to move a file, optionally with changes.
+
+3. Prefer multi-file headers for multi-file work.
+
+4. Use a unique anchor when possible.
+
+5. Add enough context lines for correctness.
+
+6. Include deleted lines with `-`.
+
+7. Include added lines with `+`.
+
+8. Include unchanged context lines with a leading space.
+
+9. For an empty context line, use a line containing one space or a raw empty line in update mode.
+
+10. For an empty added line, use `+`.
+
+11. For an empty deleted line, use `-`.
+
+12. For create mode, every content line must start with `+`.
+
+13. Do not place raw empty lines inside an add-file body except as ignored trailing separators.
+
+14. Use `*** Move to:` directly after `*** Update File:` when possible.
+
+15. If the source contains repeated fragments, strengthen the anchor stack and context.
+
+16. Use `*** End of File` only when the edit targets the end of the file.
+
+17. Preview with `previewFile()` or `previewFiles()` before committing when changes matter.
+
+18. Remember that line endings are normalized to LF.
+
+## 16. Complete examples
+
+### 16.1 Basic string update
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$source = "class Greeter\n{\n    public function greet(): string\n    {\n        return 'hi';\n    }\n}\n";
+
+$diff = <<<'DIFF'
+@@ class Greeter
+-class Greeter
++final class Greeter
+@@ public function greet
+-        return 'hi';
++        return 'hello';
+DIFF;
+
+$result = V4A::apply($source, $diff, ApplyMode::UPDATE);
+
+echo $result->text;
+```
+
+### 16.2 String create mode
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$diff = <<<'DIFF'
++<?php
++
++declare(strict_types=1);
++
++final class Generated
++{
++}
+DIFF;
+
+$result = V4A::apply('', $diff, ApplyMode::CREATE);
+
+echo $result->text;
+```
+
+### 16.3 String delete mode
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$result = V4A::apply("line one\nline two\n", 'ignored patch text', ApplyMode::DELETE);
+
+echo $result->text;
+var_dump($result->diff);
+```
+
+The result text is empty.
+
+The diff contains deleted lines.
+
+### 16.4 Single-file dry-run preview
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\ApplyMode;
+use Inilim\V4A\V4A;
+
+$preview = V4A::previewFile(
+    __DIR__ . '/src/Greeter.php',
+    <<<'DIFF'
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+DIFF,
+    ApplyMode::UPDATE
+);
+
+echo $preview->result->text;
+var_dump($preview->written);
+var_dump($preview->dryRun);
+```
+
+### 16.5 Multi-file patch
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$result = V4A::applyFiles(
+    <<<'DIFF'
+*** Begin Patch
+*** Update File: src/Greeter.php
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+*** Add File: src/GreeterInterface.php
++<?php
++
++namespace App;
++
++interface GreeterInterface
++{
++}
+*** Delete File: src/LegacyGreeter.php
+*** Update File: src/OldGreeter.php
+*** Move to: src/NewGreeter.php
+@@ final class OldGreeter
+-final class OldGreeter
++final class NewGreeter
+*** End Patch
+DIFF,
+    __DIR__
+);
+
+foreach ($result->files as $fileResult) {
+    echo $fileResult->sourcePath . PHP_EOL;
+}
+
+print_r($result->toArray());
+```
+
+### 16.6 Multi-file preview
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$preview = V4A::previewFiles(
+    <<<'DIFF'
+*** Update File: src/Greeter.php
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+DIFF,
+    __DIR__
+);
+
+var_dump($preview->dryRun);
+
+foreach ($preview->files as $fileResult) {
+    var_dump($fileResult->written);
+    var_dump($fileResult->deleted);
+    var_dump($fileResult->dryRun);
+}
+```
+
+### 16.7 Generate and apply a patch
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$source = "alpha\nbeta\ngamma\n";
+$target = "alpha\nBETA\ngamma\n";
+
+$patch = V4A::generate($source, $target, 3);
+$result = V4A::apply($source, $patch);
+
+echo $result->text;
+```
+
+### 16.8 Refine a diff
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$source = "Hello old world\n";
+$diff = <<<'DIFF'
+@@ Hello old world
+-Hello old world
++Hello new world
+DIFF;
+
+$result = V4A::apply($source, $diff);
+$refined = V4A::refine($result->diff);
+
+foreach ($refined as $line) {
+    echo $line->type . ': ' . $line->value . PHP_EOL;
+
+    if (null === $line->segments) {
+        continue;
+    }
+
+    foreach ($line->segments as $segment) {
+        echo '  ' . $segment->type . ': ' . $segment->value . PHP_EOL;
+    }
+}
+```
+
+## 17. Quick reference
+
+Public class:
+
+```php
+Inilim\V4A\V4A
+```
+
+Modes:
+
+```php
+Inilim\V4A\ApplyMode::UPDATE
+Inilim\V4A\ApplyMode::CREATE
+Inilim\V4A\ApplyMode::DELETE
+Inilim\V4A\ApplyMode::MOVE
+```
+
+Mode strings:
+
+```text
+update
+create
+delete
+move
+```
+
+Line types:
+
+```php
+Inilim\V4A\DiffLineType::ADD
+Inilim\V4A\DiffLineType::DELETE
+Inilim\V4A\DiffLineType::EQUAL
+```
+
+Line type strings:
+
+```text
+add
+delete
+equal
+```
+
+Primary string methods:
+
+```php
+V4A::apply()
+V4A::applyString()
+V4A::refine()
+V4A::generate()
+V4A::generateString()
+V4A::generateFile()
+```
+
+Primary file methods:
+
+```php
+V4A::applyFile()
+V4A::applyToFile()
+V4A::previewFile()
+```
+
+Primary multi-file methods:
+
+```php
+V4A::applyFiles()
+V4A::applyPatch()
+V4A::applyMultiFile()
+V4A::previewFiles()
+V4A::previewPatch()
+V4A::previewMultiFile()
+```
+
+Routing headers:
+
+```text
+*** Begin Patch
+*** End Patch
+*** Add File: path
+*** Delete File: path
+*** Update File: path
+*** Move to: path
+```
+
+Hunk markers:
+
+```text
+@@
+@@ anchor text
+*** End of File
+```
+
+Line prefixes:
+
+```text
+ space  context
+-       delete
++       add
+ empty   empty context in update mode
+```
+
+Service line accepted and ignored:
+
+```text
+\ No newline at end of file
+```
+
+## 18. Important behavioral summary
+
+- String `MOVE` is `UPDATE`.
+- File `MOVE` can move and update.
+- `targetPath` wins over `*** Move to:` for file MOVE.
+- A move to the same path is an update.
+- DELETE ignores the diff.
+- CREATE ignores source content for the result.
+- Single-source calls discard file routing headers.
+- Multi-file calls route file sections.
+- Multi-file operations see previous operations through a virtual filesystem.
+- Multi-file commit writes first and deletes afterward.
+- Single-file destination directories must exist.
+- Multi-file destination directories are created during commit.
+- Dry-run avoids writes, deletes, moves, and directory creation.
+- Atomic writes are used for file replacement.
+- No file locking is provided.
+- Line endings normalize to LF.
+- Fuzzy matching is available but requires sufficient context for correctness.
+- Exact single anchors must be unique enough.
+- Stacked anchors narrow the search.
+- `*** End of File` prioritizes matching near the end.
+- `written` and `deleted` describe planned operations in dry-run.
+- MOVE does not set `deleted` to true.
+- DELETE sets `written` to false.
+- CREATE sets `written` to true.
+- UPDATE with no changes sets `written` to false.
+- `MultiFileApplyResult::toArray()` contains every routed file result.
+- `DiffLine::toArray()` includes `segments` only when present.
+- `ApplyDiffResult::source` is normalized source, not original file bytes.
+
+## 19. Recommended use for LLM code-editing agents
+
+When an LLM agent uses this library, it should follow these rules.
+
+1. For one existing string, use UPDATE with a raw hunk.
+
+2. For one existing file, use `applyFile(..., ApplyMode::UPDATE)`.
+
+3. For a new file, use CREATE.
+   - Every line must start with `+`.
+   - Empty lines must be represented by `+`.
+
+4. For deleting an entire file, use DELETE.
+   - The diff can be empty.
+
+5. For moving a file, use the file API with MOVE.
+   - Provide `$targetPath`.
+   - Or include a `*** Move to:` line.
+
+6. For multiple files, use `applyFiles()`.
+
+7. In a multi-file patch, use these headers:
+   - `*** Add File: path`
+   - `*** Delete File: path`
+   - `*** Update File: path`
+   - `*** Move to: path`
+
+8. Keep `*** Move to:` directly after `*** Update File:` whenever possible.
+
+9. Use `*** Begin Patch` and `*** End Patch` for multi-file readability when useful.
+
+10. Include a unique anchor and enough context for repeated source lines.
+
+11. Do not use traditional unified diff hunk headers with numeric ranges. This library uses `@@` and optional anchor text.
+
+12. Do not depend on CRLF preservation.
+
+13. Validate with dry-run before applying high-impact changes.
+
+14. Check returned flags:
+    - `written`;
+    - `deleted`;
+    - `targetPath`;
+    - `dryRun`.
+
+15. Inspect structured diffs with `$result->diff` or `$result->toArray()`.
+
+16. Catch `DiffSyntaxException` for patch problems and `RuntimeException` for filesystem problems.
+
+17. Do not rely on ambiguous exact anchors.
+    - Add more context.
+    - Add a stacked anchor.
+    - Use the end-of-file marker for end-of-file edits.
+
+18. Do not expect the library to infer business rules or validate code semantics.
+
+## 20. Compatibility note
+
+The library is designed to be close to OpenAI V4A-style patches for headerless hunks, create mode, stacked anchors, and `*** End of File` markers.
+
+Known intentional divergence:
+
+- Line endings are normalized to LF.
+- Byte-for-byte CRLF preservation is not provided.
+
+Known operational differences:
+
+- Single-source calls treat file headers as compatibility wrappers.
+- Multi-file routing is available through dedicated methods.
+- Multi-file rollback is best effort.
+- No external file locking is provided.
+
+Use the multi-file API when routing is required.
+
+Use the single-source API when applying one patch to one known source text or one known file.
