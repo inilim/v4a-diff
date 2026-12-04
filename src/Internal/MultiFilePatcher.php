@@ -34,6 +34,28 @@ final class MultiFilePatcher
     {
     }
 
+    /**
+     * @return list<string>
+     */
+    public static function extractFiles(string $diffText, string $basePath = '.'): array
+    {
+        $resolvedBasePath = self::resolveBasePath($basePath);
+        $operations = self::parseOperations($diffText, $resolvedBasePath);
+        $files = [];
+
+        foreach ($operations as $operation) {
+            $path = $operation['path'];
+            $files[$path] = $path;
+            $targetPath = $operation['targetPath'];
+
+            if (null !== $targetPath) {
+                $files[$targetPath] = $targetPath;
+            }
+        }
+
+        return \array_values($files);
+    }
+
     public static function apply(
         string $diffText,
         string $basePath,

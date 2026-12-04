@@ -220,6 +220,18 @@ final class V4A
     }
 
     /**
+     * Extract affected file paths from a multi-file patch without filesystem access.
+     *
+     * @return list<string>
+     */
+    public static function extractFiles(
+        string $diffText,
+        string $basePath = '.'
+    ): array {
+        return MultiFilePatcher::extractFiles($diffText, $basePath);
+    }
+
+    /**
      * @param list<DiffChunk> $diffChunks
      */
     private static function applyChunks(string $sourceText, array $diffChunks): ApplyDiffResult

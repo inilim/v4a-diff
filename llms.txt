@@ -8,6 +8,7 @@ It is intended for developers and LLM agents that need to:
 - apply patches to strings and files;
 - create, update, delete, and move files;
 - route multi-file patches;
+- extract affected file paths from a patch without touching the filesystem;
 - generate patches from two texts or files;
 - preview changes with dry-run mode;
 - refine diffs for user interfaces;
@@ -71,6 +72,7 @@ The central ideas are:
 - The library supports both single-source patches and routed multi-file patches.
 - The library supports atomic file writes and best-effort transactional multi-file commits.
 - The library supports dry-run previews that do not write, delete, move, or create directories.
+- The library can inspect a routed multi-file patch and return affected file paths without filesystem access.
 
 The main public entry point is:
 
@@ -422,6 +424,74 @@ public static function previewMultiFile(
 ```php
 V4A::applyFiles($diffText, $basePath, true)
 ```
+
+### 3.6 Patch file extraction
+
+Extract affected file paths from a routed multi-file patch without filesystem access:
+
+```php
+public static function extractFiles(
+    string $diffText,
+    string $basePath = '.'
+): array
+```
+
+Behavior:
+
+- Parses the routed multi-file patch structure.
+- Does not read, create, update, delete, or move files.
+- Does not require source files or target files to exist.
+- Does not create missing directories.
+- Returns a list of unique resolved file paths in first-seen order.
+- Relative paths are resolved against `$basePath` exactly like `applyFiles()`.
+- Absolute paths are preserved.
+- For `*** Move to:` sections, both the source path and the move target are included.
+- If a source path and a move target are the same, the path is returned once.
+- Empty patch text returns an empty array.
+- Invalid routing headers and invalid move target syntax raise `DiffSyntaxException`.
+- Hunk bodies are not applied; this is an inspection API, not a dry-run.
+- Use `previewFiles()` when filesystem-aware validation and resulting content are required.
+
+Example:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$files = V4A::extractFiles(
+    <<<'DIFF'
+*** Update File: src/app.php
+@@
+-old
++new
+*** Add File: src/new.php
++new
+*** Update File: src/old.php
+*** Move to: src/renamed.php
+DIFF,
+    __DIR__
+);
+
+print_r($files);
+```
+
+The result is a list of strings such as:
+
+```php
+[
+    '/project/src/app.php',
+    '/project/src/new.php',
+    '/project/src/old.php',
+    '/project/src/renamed.php',
+]
+```
+
+`V4A::extractFiles()` is useful for patch inspection, permission checks, UI previews, and selecting files before applying a patch.
 
 ## 4. Apply modes
 
@@ -1302,6 +1372,27 @@ Behavior:
 - The top-level `dryRun` flag is `true`.
 - Every `FileApplyResult` inside `files` has `dryRun` set to `true`.
 
+### 8.10 Patch file extraction
+
+Use:
+
+```php
+V4A::extractFiles($patch, $basePath)
+```
+
+Behavior:
+
+- Parses routing headers only.
+- Does not read, write, create, delete, move, or check files.
+- Does not require source paths, target paths, or base directories to exist.
+- Resolves relative paths against `$basePath` in the same way as `applyFiles()`.
+- Preserves absolute paths.
+- Returns unique resolved paths in first-seen order.
+- Includes both the source and move target for `*** Move to:` sections.
+- Empty patch text returns an empty list.
+- Hidden file bodies are not applied; this is not a dry-run replacement.
+- Routing syntax errors raise `DiffSyntaxException`.
+
 ## 9. Structured diff generation details
 
 The generator is implemented by `Inilim\V4A\Internal\DiffGenerator`.
@@ -1852,6 +1943,12 @@ Multi-file API:
 - Dry-run does not create directories.
 - Directory creation is rolled back when possible.
 
+Patch file extraction API:
+
+- Does not read or check the filesystem.
+- Does not require the base path, source paths, or target paths to exist.
+- Does not create directories.
+
 ### 14.4 Line ending limitations
 
 CRLF is not preserved byte-for-byte.
@@ -1875,6 +1972,7 @@ Do not use this library when exact byte-level CRLF preservation is required.
 - The library does not lock files.
 - Multi-file rollback is best effort.
 - Dry-run does not execute commit-time filesystem operations.
+- `extractFiles()` parses routing only and does not validate hunk application.
 
 ## 15. Practical patch authoring guide
 
@@ -1884,6 +1982,7 @@ When writing patches for this library:
    - Use `V4A::apply()` for a single string.
    - Use `V4A::applyFile()` for a single file.
    - Use `V4A::applyFiles()` for routed multi-file patches.
+   - Use `V4A::extractFiles()` to inspect affected paths without touching the filesystem.
 
 2. Choose the correct mode.
    - Use `UPDATE` to modify existing text.
@@ -1922,6 +2021,8 @@ When writing patches for this library:
 17. Preview with `previewFile()` or `previewFiles()` before committing when changes matter.
 
 18. Remember that line endings are normalized to LF.
+
+19. Use `extractFiles()` for a filesystem-free list of affected paths before applying or previewing a patch.
 
 ## 16. Complete examples
 
@@ -2103,7 +2204,44 @@ foreach ($preview->files as $fileResult) {
 }
 ```
 
-### 16.7 Generate and apply a patch
+### 16.7 Extract file paths from a multi-file patch
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$files = V4A::extractFiles(
+    <<<'DIFF'
+*** Update File: src/Greeter.php
+@@ final class Greeter
+-final class Greeter
++final class Greeter implements GreeterInterface
+*** Add File: src/GreeterInterface.php
++<?php
++
++namespace App;
++
++interface GreeterInterface
++{
++}
+*** Update File: src/OldGreeter.php
+*** Move to: src/NewGreeter.php
+*** End Patch
+DIFF,
+    __DIR__
+);
+
+print_r($files);
+```
+
+The call does not require `src/Greeter.php`, `src/GreeterInterface.php`, or `src/NewGreeter.php` to exist. It only parses patch routing and returns the affected paths.
+
+### 16.8 Generate and apply a patch
 
 ```php
 <?php
@@ -2123,7 +2261,7 @@ $result = V4A::apply($source, $patch);
 echo $result->text;
 ```
 
-### 16.8 Refine a diff
+### 16.9 Refine a diff
 
 ```php
 <?php
@@ -2227,6 +2365,7 @@ V4A::applyMultiFile()
 V4A::previewFiles()
 V4A::previewPatch()
 V4A::previewMultiFile()
+V4A::extractFiles()
 ```
 
 Exception classes:
@@ -2283,6 +2422,9 @@ Service line accepted and ignored:
 - CREATE ignores source content for the result.
 - Single-source calls discard file routing headers.
 - Multi-file calls route file sections.
+- `extractFiles()` returns affected file paths without reading or changing the filesystem.
+- `extractFiles()` includes both source and move target paths.
+- `extractFiles()` does not require source files, targets, or base directories to exist.
 - Multi-file operations see previous operations through a virtual filesystem.
 - Multi-file commit writes first and deletes afterward.
 - Single-file destination directories must exist.
@@ -2325,40 +2467,42 @@ When an LLM agent uses this library, it should follow these rules.
 
 6. For multiple files, use `applyFiles()`.
 
-7. In a multi-file patch, use these headers:
+7. To inspect affected files without requiring a filesystem, use `extractFiles()`.
+
+8. In a multi-file patch, use these headers:
    - `*** Add File: path`
    - `*** Delete File: path`
    - `*** Update File: path`
    - `*** Move to: path`
 
-8. Keep `*** Move to:` directly after `*** Update File:` whenever possible.
+9. Keep `*** Move to:` directly after `*** Update File:` whenever possible.
 
-9. Use `*** Begin Patch` and `*** End Patch` for multi-file readability when useful.
+10. Use `*** Begin Patch` and `*** End Patch` for multi-file readability when useful.
 
-10. Include a unique anchor and enough context for repeated source lines.
+11. Include a unique anchor and enough context for repeated source lines.
 
-11. Do not use traditional unified diff hunk headers with numeric ranges. This library uses `@@` and optional anchor text.
+12. Do not use traditional unified diff hunk headers with numeric ranges. This library uses `@@` and optional anchor text.
 
-12. Do not depend on CRLF preservation.
+13. Do not depend on CRLF preservation.
 
-13. Validate with dry-run before applying high-impact changes.
+14. Validate with dry-run before applying high-impact changes.
 
-14. Check returned flags:
+15. Check returned flags:
     - `written`;
     - `deleted`;
     - `targetPath`;
     - `dryRun`.
 
-15. Inspect structured diffs with `$result->diff` or `$result->toArray()`.
+16. Inspect structured diffs with `$result->diff` or `$result->toArray()`.
 
-16. Catch `DiffSyntaxException` for patch problems, `FileOperationException` for filesystem problems, and `V4AException` for any library-specific failure.
+17. Catch `DiffSyntaxException` for patch problems, `FileOperationException` for filesystem problems, and `V4AException` for any library-specific failure.
 
-17. Do not rely on ambiguous exact anchors.
+18. Do not rely on ambiguous exact anchors.
     - Add more context.
     - Add a stacked anchor.
     - Use the end-of-file marker for end-of-file edits.
 
-18. Do not expect the library to infer business rules or validate code semantics.
+19. Do not expect the library to infer business rules or validate code semantics.
 
 ## 20. Compatibility note
 
@@ -2375,7 +2519,10 @@ Known operational differences:
 - Multi-file routing is available through dedicated methods.
 - Multi-file rollback is best effort.
 - No external file locking is provided.
+- Patch file extraction is filesystem-free and only parses routing headers.
 
 Use the multi-file API when routing is required.
 
 Use the single-source API when applying one patch to one known source text or one known file.
+
+Use `extractFiles()` when only the affected file list is needed.

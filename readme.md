@@ -40,6 +40,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 - **Context-aware application.** Source lines are matched by context, not just by line number.
 - **OpenAI V4A compatibility.** Headerless hunks, create mode, stacked anchors, and `*** End of File` markers behave like OpenAI's `applyDiff` reference implementation. Line endings are normalized to LF (see [Line endings](#line-endings)).
 - **Dry-run previews.** Compute file changes without writing, deleting, moving, or creating directories.
+- **Patch inspection.** Extract affected file paths from a routed multi-file patch without reading or changing the filesystem.
 - **Readable format.** The `+`, `-`, and `@@` anchors are human-readable.
 - **Create, update, delete, move.** String API and file API with atomic writes.
 - **Multi-file transactions.** Route patches with `*** Add File`, `*** Delete File`, `*** Update File`, and `*** Move to` headers and roll back on failure.
@@ -345,6 +346,23 @@ Shortcut for `V4A::applyFiles($diffText, $basePath, true)`.
 ### `V4A::previewPatch()` and `V4A::previewMultiFile()`
 
 Aliases of `V4A::previewFiles()`.
+
+### `V4A::extractFiles()`
+
+~~~php
+public static function extractFiles(
+    string $diffText,
+    string $basePath = '.'
+): array
+~~~
+
+Extracts affected file paths from a routed multi-file patch without reading, creating, updating, deleting, or moving any file. Source files and targets do not need to exist. Relative paths are resolved against `$basePath` in the same way as `V4A::applyFiles()`. The result is a list of unique resolved paths in first-seen order. For move sections, both the source path and the move target are included.
+
+~~~php
+$files = V4A::extractFiles($patch, __DIR__);
+~~~
+
+Only patch routing headers are parsed. Hunk bodies are not applied, so use `previewFiles()` when you need filesystem-aware validation and resulting content.
 
 ### `V4A::refine()`
 
@@ -769,6 +787,7 @@ try {
 - The service line `\ No newline at end of file` is accepted for compatibility and ignored.
 - There is no built-in file locking.
 - Dry-run validates parsing and in-memory operations, but it does not perform the final filesystem commit. Commit-time failures such as permission changes or concurrent modifications are not detected by a preview.
+- `V4A::extractFiles()` parses routing headers only. It does not validate hunk application and does not produce resulting content.
 - Fuzzy matching does not replace business validation of the result. Use sufficient context for repeated sections.
 - Consecutive `@@` lines are treated as a stacked anchor group; an empty section is an anchor group with no following hunk lines.
 - Line endings are normalized to LF. OpenAI's `applyDiff` preserves CRLF byte-for-byte, but this library intentionally normalizes input and output to LF for consistency with the rest of the project.
