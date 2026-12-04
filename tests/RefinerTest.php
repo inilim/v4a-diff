@@ -137,7 +137,7 @@ final class RefinerTest extends V4ATestCase
 
     public function testLeavesEqualLinesUntouched(): void
     {
-        $result = V4A::apply('aaa\nbbb\nccc', "@@\n aaa\n-bbb\n+BBB\n ccc");
+        $result = V4A::apply("aaa\nbbb\nccc", "@@\n aaa\n-bbb\n+BBB\n ccc");
         $refined = V4A::refine($result->diff);
 
         $this->assertNull($refined[0]->segments);
@@ -146,7 +146,7 @@ final class RefinerTest extends V4ATestCase
 
     public function testLeavesUnpairedDeleteUntouched(): void
     {
-        $result = V4A::apply('aaa\nbbb\nccc', "@@\n aaa\n-bbb\n ccc");
+        $result = V4A::apply("aaa\nbbb\nccc", "@@\n aaa\n-bbb\n ccc");
         $refined = V4A::refine($result->diff);
 
         $this->assertSame(DiffLineType::DELETE, $refined[1]->type);
@@ -155,7 +155,7 @@ final class RefinerTest extends V4ATestCase
 
     public function testLeavesUnpairedInsertUntouched(): void
     {
-        $result = V4A::apply('aaa\nccc', "@@\n aaa\n+bbb\n ccc");
+        $result = V4A::apply("aaa\nccc", "@@\n aaa\n+bbb\n ccc");
         $refined = V4A::refine($result->diff);
 
         $this->assertSame(DiffLineType::ADD, $refined[1]->type);
@@ -177,7 +177,7 @@ final class RefinerTest extends V4ATestCase
 
     public function testPreservesLineCountAndLineNumbers(): void
     {
-        $result = V4A::apply('aaa\nbbb\nccc', "@@\n aaa\n-bbb\n+BBB\n ccc");
+        $result = V4A::apply("aaa\nbbb\nccc", "@@\n aaa\n-bbb\n+BBB\n ccc");
         $refined = V4A::refine($result->diff);
 
         $this->assertCount(\count($result->diff), $refined);
@@ -350,7 +350,7 @@ final class RefinerTest extends V4ATestCase
     public function testUnpairedExtraDeletePassesThroughWithoutSegments(): void
     {
         $refined = V4A::refine(
-            V4A::apply('x\ny\nz', "@@\n-x\n-y\n+M\n z")->diff
+            V4A::apply("x\ny\nz", "@@\n-x\n-y\n+M\n z")->diff
         );
 
         $this->assertNull($refined[1]->segments);

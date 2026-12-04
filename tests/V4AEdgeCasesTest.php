@@ -14,14 +14,14 @@ final class V4AEdgeCasesTest extends V4ATestCase
 {
     public function testCrlfInsideDiffNormalizes(): void
     {
-        $result = V4A::apply('a\nb', "@@\r\n a\r\n-b\r\n+B");
+        $result = V4A::apply("a\nb", "@@\r\n a\r\n-b\r\n+B");
 
         $this->assertSame("a\nB", $result->text);
     }
 
     public function testAddBeforeDeleteNormalizesToDeleteThenAdd(): void
     {
-        $result = V4A::apply('a\nb\nc', "@@\n a\n+INS\n-b\n c");
+        $result = V4A::apply("a\nb\nc", "@@\n a\n+INS\n-b\n c");
 
         $this->assertSame("a\nINS\nc", $result->text);
         $this->assertSame(
@@ -37,7 +37,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testAddBlankLine(): void
     {
-        $result = V4A::apply('a\nb', "@@\n a\n+\n b");
+        $result = V4A::apply("a\nb", "@@\n a\n+\n b");
 
         $this->assertSame("a\n\nb", $result->text);
     }
@@ -53,7 +53,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testAddedLinePreservesLeadingSpace(): void
     {
-        $result = V4A::apply('a\nb', "@@\n a\n+ indented\n b");
+        $result = V4A::apply("a\nb", "@@\n a\n+ indented\n b");
 
         $this->assertSame("a\n indented\nb", $result->text);
     }
@@ -156,7 +156,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testAnchorWithTrailingWhitespaceOnlyIsTreatedAsBare(): void
     {
-        $result = V4A::apply('x\ny', "@@   \n x\n-y\n+Y");
+        $result = V4A::apply("x\ny", "@@   \n x\n-y\n+Y");
 
         $this->assertSame("x\nY", $result->text);
     }
@@ -165,7 +165,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
     {
         $this->assertThrows(
             DiffSyntaxException::class,
-            static fn() => V4A::apply('a\nb', '@@ a')
+            static fn() => V4A::apply("a\nb", '@@ a')
         );
     }
 
@@ -184,21 +184,21 @@ final class V4AEdgeCasesTest extends V4ATestCase
     {
         $this->assertThrows(
             DiffSyntaxException::class,
-            static fn() => V4A::apply('a\nb', "@@\n a\n-b\n+B\n***"),
+            static fn() => V4A::apply("a\nb", "@@\n a\n-b\n+B\n***"),
             'unexpected line'
         );
     }
 
     public function testBlankContextLineMatches(): void
     {
-        $result = V4A::apply('a\n\nb', "@@\n a\n \n-b\n+B");
+        $result = V4A::apply("a\n\nb", "@@\n a\n \n-b\n+B");
 
         $this->assertSame("a\n\nB", $result->text);
     }
 
     public function testBulkAddThenBulkDelete(): void
     {
-        $result = V4A::apply('a\nb\nc\nd', "@@\n a\n+1\n+2\n+3\n-b\n-c\n-d");
+        $result = V4A::apply("a\nb\nc\nd", "@@\n a\n+1\n+2\n+3\n-b\n-c\n-d");
 
         $this->assertSame("a\n1\n2\n3", $result->text);
     }
@@ -288,7 +288,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testDeleteBlankLine(): void
     {
-        $result = V4A::apply('a\n\nb', "@@\n a\n-\n b");
+        $result = V4A::apply("a\n\nb", "@@\n a\n-\n b");
 
         $this->assertSame("a\nb", $result->text);
     }
@@ -297,7 +297,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
     {
         $this->assertThrows(
             DiffSyntaxException::class,
-            static fn() => V4A::apply('actual line\nnext', "@@\n-wrong line\n+new\n next")
+            static fn() => V4A::apply("actual line\nnext", "@@\n-wrong line\n+new\n next")
         );
     }
 
@@ -324,7 +324,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testDeleteModeIgnoresMalformedDiff(): void
     {
-        $result = V4A::apply('a\nb', "GARBAGE\n???not a patch", ApplyMode::DELETE);
+        $result = V4A::apply("a\nb", "GARBAGE\n???not a patch", ApplyMode::DELETE);
 
         $this->assertSame('', $result->text);
         $this->assertCount(2, $result->diff);
@@ -376,14 +376,14 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testEmptyDiffIsIdentity(): void
     {
-        $result = V4A::apply('a\nb', '', ApplyMode::UPDATE);
+        $result = V4A::apply("a\nb", '', ApplyMode::UPDATE);
 
         $this->assertSame("a\nb", $result->text);
     }
 
     public function testConsecutiveAnchorsAreTreatedAsStack(): void
     {
-        $result = V4A::apply('a\nb', "@@ a\n@@ b\n-b\n+B");
+        $result = V4A::apply("a\nb", "@@ a\n@@ b\n-b\n+B");
 
         $this->assertSame("a\nB", $result->text);
     }
@@ -428,7 +428,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testEndPatchTerminatorAfterHunk(): void
     {
-        $result = V4A::apply('a\nb', "@@\n a\n-b\n+B\n*** End Patch");
+        $result = V4A::apply("a\nb", "@@\n a\n-b\n+B\n*** End Patch");
 
         $this->assertSame("a\nB", $result->text);
     }
@@ -445,7 +445,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
 
     public function testLeadingEmptyLinesBeforeBareAnchorStripped(): void
     {
-        $result = V4A::apply('a\nb', "\n\n@@\n a\n-b\n+B");
+        $result = V4A::apply("a\nb", "\n\n@@\n a\n-b\n+B");
 
         $this->assertSame("a\nB", $result->text);
     }
@@ -663,7 +663,7 @@ final class V4AEdgeCasesTest extends V4ATestCase
     {
         $this->assertThrows(
             DiffSyntaxException::class,
-            static fn() => V4A::apply('a\nb', "@@\n a\n-b\n+B\n*** Unknown Marker"),
+            static fn() => V4A::apply("a\nb", "@@\n a\n-b\n+B\n*** Unknown Marker"),
             'unexpected marker'
         );
     }

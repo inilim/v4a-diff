@@ -107,14 +107,14 @@ final class V4AApplyTest extends V4ATestCase
 
     public function testDeletesLineWithoutInserting(): void
     {
-        $result = V4A::apply('aaa\nbbb\nccc', "@@\n aaa\n-bbb\n ccc");
+        $result = V4A::apply("aaa\nbbb\nccc", "@@\n aaa\n-bbb\n ccc");
 
         $this->assertSame("aaa\nccc", $result->text);
     }
 
     public function testDiffContainsCorrectLineTypesAndNumbers(): void
     {
-        $result = V4A::apply('aaa\nbbb\nccc', "@@\n aaa\n-bbb\n+BBB\n ccc");
+        $result = V4A::apply("aaa\nbbb\nccc", "@@\n aaa\n-bbb\n+BBB\n ccc");
 
         $this->assertSame(
             [
@@ -129,7 +129,7 @@ final class V4AApplyTest extends V4ATestCase
 
     public function testDiffHasCorrectValues(): void
     {
-        $result = V4A::apply('aaa\nbbb\nccc', "@@\n aaa\n-bbb\n+BBB\n ccc");
+        $result = V4A::apply("aaa\nbbb\nccc", "@@\n aaa\n-bbb\n+BBB\n ccc");
 
         $this->assertSame('aaa', $result->diff[0]->value);
         $this->assertSame('bbb', $result->diff[1]->value);
@@ -176,7 +176,7 @@ final class V4AApplyTest extends V4ATestCase
     public function testExpandsOneLineIntoMultiple(): void
     {
         $result = V4A::apply(
-            'aaa\nbbb\nccc',
+            "aaa\nbbb\nccc",
             "@@\n aaa\n-bbb\n+line1\n+line2\n+line3\n ccc"
         );
 
@@ -216,7 +216,7 @@ final class V4AApplyTest extends V4ATestCase
     public function testMoveModeAppliesDiffSameAsUpdate(): void
     {
         $result = V4A::apply(
-            'aaa\nbbb\nccc',
+            "aaa\nbbb\nccc",
             "@@\n aaa\n-bbb\n+BBB\n ccc",
             ApplyMode::MOVE
         );
