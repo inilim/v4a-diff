@@ -7,27 +7,10 @@ namespace Inilim\Test;
 use Inilim\V4A\Exception\DiffSyntaxException;
 use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
-use Inilim\Test\Support\V4ATestCase;
+use Inilim\Test\Support\TempDirectoryTestCase;
 
-final class MultiFilePatchTest extends V4ATestCase
+final class MultiFilePatchTest extends TempDirectoryTestCase
 {
-    private string $baseDir;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->baseDir = \sys_get_temp_dir() . '/v4a-multi-' . \bin2hex(\random_bytes(8));
-        $this->assertTrue(\mkdir($this->baseDir, 0777, true));
-    }
-
-    protected function tearDown(): void
-    {
-        $this->removeDirectory($this->baseDir);
-
-        parent::tearDown();
-    }
-
     public function testAppliesAddUpdateDeleteAndMoveInOnePatch(): void
     {
         $this->write('update.txt', "old\nkeep");
@@ -235,6 +218,52 @@ DIFF;
         $this->assertTrue($result->files[1]->written);
     }
 
+    public function testCreateThenUpdateUsesVirtualState(): void
+    {
+        $patch = <<<'DIFF'
+*** Add File: created-then-updated.txt
++one
+*** Update File: created-then-updated.txt
+@@
+-one
++two
+DIFF;
+
+        $result = V4A::applyFiles($patch, $this->baseDir);
+
+        $this->assertSame('two', \file_get_contents($this->path('created-then-updated.txt')));
+        $this->assertCount(2, $result->files);
+        $this->assertSame('one', $result->files[0]->result->text);
+        $this->assertSame('two', $result->files[1]->result->text);
+        $this->assertTrue($result->files[0]->written);
+        $this->assertTrue($result->files[1]->written);
+    }
+
+    public function testMovedFileCanBeUpdatedAgainInSamePatch(): void
+    {
+        $this->write('multi-move-source.txt', 'one');
+
+        $patch = <<<'DIFF'
+*** Update File: multi-move-source.txt
+*** Move to: multi-move-target.txt
+@@
+-one
++two
+*** Update File: multi-move-target.txt
+@@
+-two
++three
+DIFF;
+
+        $result = V4A::applyFiles($patch, $this->baseDir);
+
+        $this->assertFalse(\file_exists($this->path('multi-move-source.txt')));
+        $this->assertSame('three', \file_get_contents($this->path('multi-move-target.txt')));
+        $this->assertCount(2, $result->files);
+        $this->assertSame($this->path('multi-move-target.txt'), $result->files[0]->targetPath);
+        $this->assertSame($this->path('multi-move-target.txt'), $result->files[1]->sourcePath);
+    }
+
     public function testSyntaxErrorInLaterSectionLeavesEarlierChangesUnapplied(): void
     {
         $this->write('a.txt', 'a');
@@ -311,6 +340,78 @@ DIFF;
         $this->assertSame('b', \file_get_contents($this->path('b.txt')));
     }
 
+    public function testMoveToSamePathAppliesAsUpdate(): void
+    {
+        $this->write('same-path.txt', 'a');
+
+        $patch = <<<'DIFF'
+*** Update File: same-path.txt
+*** Move to: same-path.txt
+@@
+-a
++b
+DIFF;
+
+        $result = V4A::applyFiles($patch, $this->baseDir);
+
+        $this->assertSame('b', \file_get_contents($this->path('same-path.txt')));
+        $this->assertCount(1, $result->files);
+        $this->assertSame($this->path('same-path.txt'), $result->files[0]->sourcePath);
+        $this->assertSame($this->path('same-path.txt'), $result->files[0]->targetPath);
+        $this->assertTrue($result->files[0]->written);
+    }
+
+    public function testAddFileExistingThrows(): void
+    {
+        $this->write('existing-add.txt', 'existing');
+
+        $patch = <<<'DIFF'
+*** Add File: existing-add.txt
++new
+DIFF;
+
+        $this->assertThrows(
+            FileOperationException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            'file already exists'
+        );
+
+        $this->assertSame('existing', \file_get_contents($this->path('existing-add.txt')));
+    }
+
+    public function testDeleteMissingFileThrows(): void
+    {
+        $patch = <<<'DIFF'
+*** Delete File: missing-delete.txt
+DIFF;
+
+        $this->assertThrows(
+            FileOperationException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            'file does not exist'
+        );
+
+        $this->assertFalse(\file_exists($this->path('missing-delete.txt')));
+    }
+
+    public function testUpdateMissingFileThrows(): void
+    {
+        $patch = <<<'DIFF'
+*** Update File: missing-update.txt
+@@
+-a
++b
+DIFF;
+
+        $this->assertThrows(
+            FileOperationException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            'file does not exist'
+        );
+
+        $this->assertFalse(\file_exists($this->path('missing-update.txt')));
+    }
+
     public function testMissingFileHeaderThrows(): void
     {
         $this->assertThrows(
@@ -352,6 +453,90 @@ DIFF;
         );
     }
 
+    public function testMoveMarkerOnDeleteSectionThrows(): void
+    {
+        $patch = <<<'DIFF'
+*** Delete File: delete-with-move.txt
+*** Move to: target.txt
+*** Add File: after-move.txt
++content
+DIFF;
+
+        $this->assertThrows(
+            DiffSyntaxException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            'move marker'
+        );
+    }
+
+    public function testMoveMarkerWithoutTargetThrows(): void
+    {
+        $patch = <<<'DIFF'
+*** Update File: any.txt
+*** Move to:
+@@
+-a
++b
+DIFF;
+
+        $this->assertThrows(
+            DiffSyntaxException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            'move target path is missing'
+        );
+    }
+
+    public function testConflictingMoveTargetsThrows(): void
+    {
+        $patch = <<<'DIFF'
+*** Update File: conflicting.txt
+*** Move to: first.txt
+*** Move to: second.txt
+@@
+-a
++b
+DIFF;
+
+        $this->assertThrows(
+            DiffSyntaxException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            'conflicting move targets'
+        );
+    }
+
+    public function testAddFileRejectsInternalEmptyLine(): void
+    {
+        $patch = <<<'DIFF'
+*** Add File: invalid-add.txt
++one
+
++two
+DIFF;
+
+        $this->assertThrows(
+            DiffSyntaxException::class,
+            fn() => V4A::applyFiles($patch, $this->baseDir),
+            "expected '+' prefix"
+        );
+
+        $this->assertFalse(\file_exists($this->path('invalid-add.txt')));
+    }
+
+    public function testDeleteFileIgnoresBody(): void
+    {
+        $this->write('delete-with-body.txt', 'content');
+
+        $patch = <<<'DIFF'
+*** Delete File: delete-with-body.txt
+-ignored
++also ignored
+DIFF;
+
+        V4A::applyFiles($patch, $this->baseDir);
+
+        $this->assertFalse(\file_exists($this->path('delete-with-body.txt')));
+    }
+
     public function testWhitespacePaddedFileHeaders(): void
     {
         $patch = "  *** Begin Patch  \n  *** Add File: padded.txt  \n+content\n  *** End Patch  ";
@@ -360,6 +545,37 @@ DIFF;
 
         $this->assertCount(1, $result->files);
         $this->assertSame('content', \file_get_contents($this->path('padded.txt')));
+    }
+
+    public function testAbsolutePathsArePreserved(): void
+    {
+        $absolutePath = $this->path('absolute.txt');
+        $patch = "*** Add File: {$absolutePath}\n+absolute";
+
+        $result = V4A::applyFiles($patch, $this->baseDir);
+
+        $this->assertSame('absolute', \file_get_contents($absolutePath));
+        $this->assertCount(1, $result->files);
+        $this->assertSame($absolutePath, $result->files[0]->sourcePath);
+        $this->assertSame($absolutePath, $result->files[0]->targetPath);
+    }
+
+    public function testEmptyPatchReturnsNoFiles(): void
+    {
+        $result = V4A::applyFiles('', $this->baseDir);
+
+        $this->assertSame([], $result->files);
+        $this->assertSame('', $result->diff);
+        $this->assertSame($this->baseDir, $result->basePath);
+        $this->assertFalse($result->dryRun);
+    }
+
+    public function testEmptyBasePathIsReportedAsDot(): void
+    {
+        $result = V4A::applyFiles('', '');
+
+        $this->assertSame([], $result->files);
+        $this->assertSame('.', $result->basePath);
     }
 
     public function testApplyPatchAlias(): void
@@ -376,52 +592,5 @@ DIFF;
         V4A::applyPatch($patch, $this->baseDir);
 
         $this->assertSame('b', \file_get_contents($this->path('a.txt')));
-    }
-
-    private function path(string $relativePath): string
-    {
-        return $this->baseDir . DIRECTORY_SEPARATOR . $relativePath;
-    }
-
-    private function write(string $relativePath, string $content): void
-    {
-        $path = $this->path($relativePath);
-        $directory = \dirname($path);
-
-        if (!\is_dir($directory)) {
-            $this->assertTrue(\mkdir($directory, 0777, true));
-        }
-
-        $this->assertNotFalse(\file_put_contents($path, $content));
-    }
-
-    private function removeDirectory(string $directory): void
-    {
-        if (!\is_dir($directory)) {
-            return;
-        }
-
-        $items = \scandir($directory);
-
-        if (false === $items) {
-            return;
-        }
-
-        foreach ($items as $item) {
-            if ('.' === $item || '..' === $item) {
-                continue;
-            }
-
-            $path = $directory . DIRECTORY_SEPARATOR . $item;
-
-            if (\is_dir($path)) {
-                $this->removeDirectory($path);
-                continue;
-            }
-
-            @\unlink($path);
-        }
-
-        @\rmdir($directory);
     }
 }

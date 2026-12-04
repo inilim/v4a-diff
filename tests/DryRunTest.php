@@ -8,27 +8,10 @@ use Inilim\V4A\ApplyMode;
 use Inilim\V4A\Exception\DiffSyntaxException;
 use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
-use Inilim\Test\Support\V4ATestCase;
+use Inilim\Test\Support\TempDirectoryTestCase;
 
-final class DryRunTest extends V4ATestCase
+final class DryRunTest extends TempDirectoryTestCase
 {
-    private string $baseDir;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->baseDir = \sys_get_temp_dir() . '/v4a-dry-run-' . \bin2hex(\random_bytes(8));
-        $this->assertTrue(\mkdir($this->baseDir, 0777, true));
-    }
-
-    protected function tearDown(): void
-    {
-        $this->removeDirectory($this->baseDir);
-
-        parent::tearDown();
-    }
-
     public function testPreviewFileUpdateDoesNotWriteAndReturnsResult(): void
     {
         $path = $this->path('update.txt');
@@ -152,6 +135,34 @@ final class DryRunTest extends V4ATestCase
         $this->assertSame('a', \file_get_contents($this->path('match.txt')));
     }
 
+    public function testPreviewCreateStillRequiresDestinationDirectory(): void
+    {
+        $path = $this->path('missing/file.txt');
+
+        $this->assertThrows(
+            FileOperationException::class,
+            static fn() => V4A::previewFile($path, '+new', ApplyMode::CREATE),
+            'directory does not exist'
+        );
+
+        $this->assertFalse(\is_dir($this->path('missing')));
+    }
+
+    public function testPreviewMoveStillRequiresDestinationDirectory(): void
+    {
+        $sourcePath = $this->write('move-source-missing-dir.txt', 'source');
+        $targetPath = $this->path('missing/move-target.txt');
+
+        $this->assertThrows(
+            FileOperationException::class,
+            static fn() => V4A::previewFile($sourcePath, '', ApplyMode::MOVE, $targetPath),
+            'directory does not exist'
+        );
+
+        $this->assertTrue(\is_file($sourcePath));
+        $this->assertFalse(\is_dir($this->path('missing')));
+    }
+
     public function testPreviewFilesAppliesWholePatchInMemoryOnly(): void
     {
         $this->write('update.txt', 'old');
@@ -264,52 +275,5 @@ DIFF;
         $this->assertFalse($applied->dryRun);
         $this->assertTrue($applied->written);
         $this->assertSame('new', \file_get_contents($path));
-    }
-
-    private function path(string $relativePath): string
-    {
-        return $this->baseDir . \DIRECTORY_SEPARATOR . $relativePath;
-    }
-
-    private function write(string $relativePath, string $content): void
-    {
-        $path = $this->path($relativePath);
-        $directory = \dirname($path);
-
-        if (!\is_dir($directory)) {
-            $this->assertTrue(\mkdir($directory, 0777, true));
-        }
-
-        $this->assertNotFalse(\file_put_contents($path, $content));
-    }
-
-    private function removeDirectory(string $directory): void
-    {
-        if (!\is_dir($directory)) {
-            return;
-        }
-
-        $items = \scandir($directory);
-
-        if (false === $items) {
-            return;
-        }
-
-        foreach ($items as $item) {
-            if ('.' === $item || '..' === $item) {
-                continue;
-            }
-
-            $path = $directory . \DIRECTORY_SEPARATOR . $item;
-
-            if (\is_dir($path)) {
-                $this->removeDirectory($path);
-                continue;
-            }
-
-            @\unlink($path);
-        }
-
-        @\rmdir($directory);
     }
 }

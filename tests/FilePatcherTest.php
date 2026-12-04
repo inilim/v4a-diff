@@ -7,27 +7,10 @@ namespace Inilim\Test;
 use Inilim\V4A\ApplyMode;
 use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
-use Inilim\Test\Support\V4ATestCase;
+use Inilim\Test\Support\TempDirectoryTestCase;
 
-final class FilePatcherTest extends V4ATestCase
+final class FilePatcherTest extends TempDirectoryTestCase
 {
-    private string $baseDir;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->baseDir = \sys_get_temp_dir() . '/v4a-diff-' . \bin2hex(\random_bytes(8));
-        $this->assertTrue(\mkdir($this->baseDir, 0777, true));
-    }
-
-    protected function tearDown(): void
-    {
-        $this->removeDirectory($this->baseDir);
-
-        parent::tearDown();
-    }
-
     public function testCreateWritesNewFile(): void
     {
         $path = $this->path('created.txt');
@@ -42,6 +25,19 @@ final class FilePatcherTest extends V4ATestCase
         $this->assertFalse($result->deleted);
         $this->assertSame("hello\nworld", $result->result->text);
         $this->assertSame('', $result->result->source);
+    }
+
+    public function testCreateWritesEmptyFile(): void
+    {
+        $path = $this->path('empty-created.txt');
+
+        $result = V4A::applyFile($path, '', ApplyMode::CREATE);
+
+        $this->assertTrue(\is_file($path));
+        $this->assertSame('', \file_get_contents($path));
+        $this->assertTrue($result->written);
+        $this->assertFalse($result->deleted);
+        $this->assertSame('', $result->result->text);
     }
 
     public function testCreateThrowsIfFileExists(): void
@@ -102,6 +98,24 @@ final class FilePatcherTest extends V4ATestCase
         $this->assertSame('same', $result->result->text);
     }
 
+    public function testUpdatePreservesExistingMode(): void
+    {
+        if ('\\' === \DIRECTORY_SEPARATOR) {
+            $this->markTestSkipped('POSIX permissions are required');
+        }
+
+        $path = $this->write('mode.txt', 'a');
+        $this->assertTrue(\chmod($path, 0640));
+        \clearstatcache(true, $path);
+
+        V4A::applyFile($path, "@@\n-a\n+b");
+        \clearstatcache(true, $path);
+
+        $mode = \fileperms($path);
+        $this->assertIsInt($mode);
+        $this->assertSame(0640, $mode & 0777);
+    }
+
     public function testDeleteRemovesFile(): void
     {
         $path = $this->path('delete.txt');
@@ -156,6 +170,27 @@ final class FilePatcherTest extends V4ATestCase
         $this->assertSame($targetPath, $result->targetPath);
     }
 
+    public function testMoveTargetPathTakesPrecedenceOverDiffHeader(): void
+    {
+        $sourcePath = $this->path('precedence-source.txt');
+        $explicitTargetPath = $this->path('precedence-explicit.txt');
+        $diffTargetPath = $this->path('precedence-diff.txt');
+        \file_put_contents($sourcePath, 'a');
+
+        $result = V4A::applyFile(
+            $sourcePath,
+            "*** Move to: {$diffTargetPath}\n@@\n-a\n+A",
+            ApplyMode::MOVE,
+            $explicitTargetPath
+        );
+
+        $this->assertFalse(\file_exists($sourcePath));
+        $this->assertTrue(\is_file($explicitTargetPath));
+        $this->assertFalse(\file_exists($diffTargetPath));
+        $this->assertSame('A', \file_get_contents($explicitTargetPath));
+        $this->assertSame($explicitTargetPath, $result->targetPath);
+    }
+
     public function testMoveThrowsIfTargetExists(): void
     {
         $sourcePath = $this->path('source-existing-target.txt');
@@ -178,6 +213,39 @@ final class FilePatcherTest extends V4ATestCase
         $this->assertSame('existing', \file_get_contents($targetPath));
     }
 
+    public function testMoveThrowsWhenTargetPathIsMissing(): void
+    {
+        $sourcePath = $this->write('missing-move-target.txt', 'a');
+
+        $this->assertThrows(
+            FileOperationException::class,
+            static fn() => V4A::applyFile($sourcePath, '', ApplyMode::MOVE),
+            'move target path is missing'
+        );
+
+        $this->assertSame('a', \file_get_contents($sourcePath));
+    }
+
+    public function testMoveThrowsWhenTargetDirectoryIsMissing(): void
+    {
+        $sourcePath = $this->write('move-missing-directory.txt', 'a');
+        $targetPath = $this->path('missing/target.txt');
+
+        $this->assertThrows(
+            FileOperationException::class,
+            static fn() => V4A::applyFile(
+                $sourcePath,
+                '',
+                ApplyMode::MOVE,
+                $targetPath
+            ),
+            'directory does not exist'
+        );
+
+        $this->assertTrue(\is_file($sourcePath));
+        $this->assertFalse(\file_exists($targetPath));
+    }
+
     public function testMoveToSamePathWritesChanges(): void
     {
         $path = $this->path('same-move.txt');
@@ -192,6 +260,19 @@ final class FilePatcherTest extends V4ATestCase
         $this->assertTrue($result->written);
     }
 
+    public function testMoveToSamePathWithoutChangesDoesNotWrite(): void
+    {
+        $path = $this->write('same-move-noop.txt', 'same');
+
+        $result = V4A::applyFile($path, '', ApplyMode::MOVE, $path);
+
+        $this->assertSame('same', \file_get_contents($path));
+        $this->assertSame($path, $result->sourcePath);
+        $this->assertSame($path, $result->targetPath);
+        $this->assertFalse($result->written);
+        $this->assertFalse($result->deleted);
+    }
+
     public function testDeleteThrowsWhenFileDoesNotExist(): void
     {
         $path = $this->path('missing-delete.txt');
@@ -201,40 +282,5 @@ final class FilePatcherTest extends V4ATestCase
             static fn() => V4A::applyFile($path, '', ApplyMode::DELETE),
             'file does not exist'
         );
-    }
-
-    private function path(string $name): string
-    {
-        return $this->baseDir . DIRECTORY_SEPARATOR . $name;
-    }
-
-    private function removeDirectory(string $directory): void
-    {
-        if (!\is_dir($directory)) {
-            return;
-        }
-
-        $items = \scandir($directory);
-
-        if (false === $items) {
-            return;
-        }
-
-        foreach ($items as $item) {
-            if ('.' === $item || '..' === $item) {
-                continue;
-            }
-
-            $path = $directory . DIRECTORY_SEPARATOR . $item;
-
-            if (\is_dir($path)) {
-                $this->removeDirectory($path);
-                continue;
-            }
-
-            @\unlink($path);
-        }
-
-        @\rmdir($directory);
     }
 }

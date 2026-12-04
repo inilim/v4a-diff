@@ -6,32 +6,31 @@ namespace Inilim\Test;
 
 use Inilim\V4A\Exception\FileOperationException;
 use Inilim\V4A\V4A;
-use Inilim\Test\Support\V4ATestCase;
+use Inilim\Test\Support\TempDirectoryTestCase;
 
-final class V4AGenerateTest extends V4ATestCase
+final class V4AGenerateTest extends TempDirectoryTestCase
 {
-    private string $baseDir;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->baseDir = \sys_get_temp_dir() . '/v4a-generate-' . \bin2hex(\random_bytes(8));
-        $this->assertTrue(\mkdir($this->baseDir, 0777, true));
-    }
-
-    protected function tearDown(): void
-    {
-        $this->removeDirectory($this->baseDir);
-
-        parent::tearDown();
-    }
-
     public function testGenerateReturnsEmptyStringForIdenticalTexts(): void
     {
         $this->assertSame('', V4A::generate('same', 'same'));
         $this->assertSame('', V4A::generate('', ''));
         $this->assertSame('', V4A::generate(null, null));
+    }
+
+    public function testGenerateTreatsNullSourceAsEmptyString(): void
+    {
+        $this->assertSame(
+            V4A::generate('', 'hello'),
+            V4A::generate(null, 'hello')
+        );
+    }
+
+    public function testGenerateTreatsNullTargetAsEmptyString(): void
+    {
+        $this->assertSame(
+            V4A::generate('hello', ''),
+            V4A::generate('hello', null)
+        );
     }
 
     public function testGenerateStringAliasMatchesGenerate(): void
@@ -251,40 +250,5 @@ final class V4AGenerateTest extends V4ATestCase
             static fn() => V4A::generateFile($sourcePath, $targetPath),
             'file does not exist'
         );
-    }
-
-    private function path(string $name): string
-    {
-        return $this->baseDir . \DIRECTORY_SEPARATOR . $name;
-    }
-
-    private function removeDirectory(string $directory): void
-    {
-        if (!\is_dir($directory)) {
-            return;
-        }
-
-        $items = \scandir($directory);
-
-        if (false === $items) {
-            return;
-        }
-
-        foreach ($items as $item) {
-            if ('.' === $item || '..' === $item) {
-                continue;
-            }
-
-            $path = $directory . \DIRECTORY_SEPARATOR . $item;
-
-            if (\is_dir($path)) {
-                $this->removeDirectory($path);
-                continue;
-            }
-
-            @\unlink($path);
-        }
-
-        @\rmdir($directory);
     }
 }

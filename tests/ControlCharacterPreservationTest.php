@@ -5,27 +5,10 @@ declare(strict_types=1);
 namespace Inilim\Test;
 
 use Inilim\V4A\V4A;
-use Inilim\Test\Support\V4ATestCase;
+use Inilim\Test\Support\TempDirectoryTestCase;
 
-final class ControlCharacterPreservationTest extends V4ATestCase
+final class ControlCharacterPreservationTest extends TempDirectoryTestCase
 {
-    private string $baseDir;
-
-    protected function setUp(): void
-    {
-        parent::setUp();
-
-        $this->baseDir = \sys_get_temp_dir() . '/v4a-control-' . \bin2hex(\random_bytes(8));
-        $this->assertTrue(\mkdir($this->baseDir, 0777, true));
-    }
-
-    protected function tearDown(): void
-    {
-        $this->removeDirectory($this->baseDir);
-
-        parent::tearDown();
-    }
-
     public function testLiteralControlEscapeSequencesArePreservedInUntouchedSourceLines(): void
     {
         $escapes = [
@@ -181,9 +164,7 @@ final class ControlCharacterPreservationTest extends V4ATestCase
     {
         $path = $this->path('literal.txt');
         $literalLine = '$value = "\\n";';
-        $this->assertNotFalse(
-            \file_put_contents($path, "<?php\n{$literalLine}\nTARGET\n")
-        );
+        $this->write('literal.txt', "<?php\n{$literalLine}\nTARGET\n");
 
         $result = V4A::applyFile($path, "@@ TARGET\n-TARGET\n+UPDATED");
 
@@ -192,40 +173,5 @@ final class ControlCharacterPreservationTest extends V4ATestCase
             "<?php\n{$literalLine}\nUPDATED\n",
             \file_get_contents($path)
         );
-    }
-
-    private function path(string $relativePath): string
-    {
-        return $this->baseDir . \DIRECTORY_SEPARATOR . $relativePath;
-    }
-
-    private function removeDirectory(string $directory): void
-    {
-        if (!\is_dir($directory)) {
-            return;
-        }
-
-        $items = \scandir($directory);
-
-        if (false === $items) {
-            return;
-        }
-
-        foreach ($items as $item) {
-            if ('.' === $item || '..' === $item) {
-                continue;
-            }
-
-            $path = $directory . \DIRECTORY_SEPARATOR . $item;
-
-            if (\is_dir($path)) {
-                $this->removeDirectory($path);
-                continue;
-            }
-
-            @\unlink($path);
-        }
-
-        @\rmdir($directory);
     }
 }
