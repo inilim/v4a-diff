@@ -858,7 +858,7 @@ Multi-file API behavior:
 
 ### 5.8 Line endings
 
-The library normalizes line endings to LF.
+The library normalizes actual CRLF line endings to LF.
 
 Behavior:
 
@@ -867,7 +867,7 @@ Behavior:
 - The resulting text never intentionally preserves CRLF byte-for-byte.
 - This intentionally differs from OpenAI's `applyDiff` behavior, which preserves CRLF byte-for-byte.
 - The `source` field of `ApplyDiffResult` contains the normalized source text, not the original bytes.
-- The internal newline normalizer also converts literal backslash sequences for carriage return plus line feed and literal backslash plus `n` into LF in the current implementation. Do not use this as a general escaping feature.
+- Literal backslash sequences such as `\n`, `\r`, and `\r\n` are ordinary characters and are preserved as-is. They are not interpreted as control characters or escape sequences.
 
 ### 5.9 Empty lines and trailing newlines
 

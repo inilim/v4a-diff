@@ -55,8 +55,6 @@ final class Text
 
     public static function normalizeNewlines(string $text): string
     {
-        $text = \str_replace(["\\r\\n", "\\n"], "\n", $text);
-
         return \str_replace("\r\n", "\n", $text);
     }
 
