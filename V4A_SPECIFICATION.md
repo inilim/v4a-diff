@@ -301,6 +301,3 @@ Repeated anchor text never raises an ambiguity error in `inilim/v4a-diff` or in 
 ## 14. References
 
 - OpenAI Apply Patch Documentation: https://platform.openai.com/docs/guides/tools-apply-patch
-- V4A-Diff schema for `apply_patch` tool calling: https://github.com/NeaByteLab/V4A-Diff/blob/HEAD/schema/README.md
-- V4A context-anchored diff description (NeaByteLab/V4A-Diff): https://github.com/NeaByteLab/V4A-Diff
-- `inilim/v4a-diff` project files (llms.txt, readme.md) — source for PHP implementation behavior.
