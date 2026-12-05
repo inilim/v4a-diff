@@ -38,7 +38,7 @@ Apply readable patches to strings and files, get structured diffs, and safely pe
 ## Features
 
 - **Context-aware application.** Source lines are matched by context, not just by line number.
-- **OpenAI V4A compatibility.** Headerless hunks, create mode, stacked anchors, and `*** End of File` markers behave like OpenAI's `applyDiff` reference implementation. Line endings are normalized to LF (see [Line endings](#line-endings)).
+- **OpenAI V4A compatibility.** Headerless hunks, create mode, advisory `@@` anchors, stacked anchors, and `*** End of File` markers behave like OpenAI's `applyDiff` reference implementation. Anchors are hints and are never required to be unique. Line endings are normalized to LF (see [Line endings](#line-endings)).
 - **Dry-run previews.** Compute file changes without writing, deleting, moving, or creating directories.
 - **Patch inspection.** Extract affected file paths from a routed multi-file patch without reading or changing the filesystem.
 - **Readable format.** The `+`, `-`, and `@@` anchors are human-readable.
@@ -84,7 +84,6 @@ use Inilim\V4A\ApplyMode;
 use Inilim\V4A\V4A;
 
 $source = "Hello, world!\n";
-
 $diff = <<<'DIFF'
 @@ Hello, world!
 -Hello, world!
@@ -127,7 +126,7 @@ The following prefixes are supported:
 +final class Greeter
 ~~~
 
-- `@@ <anchor>` finds the reference line and applies context starting from the matched position.
+- `@@ <anchor>` finds the reference line and applies context starting from the matched position. The anchor line does not need to be unique.
 - `@@` without text marks a section boundary or participates in a stack without adding a search string.
 - The first section may start directly with context, without an anchor.
 - For subsequent sections, use an anchor or `@@`.
@@ -143,7 +142,22 @@ Multiple consecutive `@@` lines can be stacked before a section. Each non-empty 
 +    return 'hello';
 ~~~
 
-When a stack contains only one non-empty anchor, a missing anchor is ignored and the following context is matched normally. A missing anchor in a multi-anchor stack raises a `DiffSyntaxException`. For a stack with only one non-empty anchor, the anchor is required to be unique in the source; ambiguity raises `DiffSyntaxException`.
+When a stack contains only one non-empty anchor, a missing anchor is ignored and the following context is matched normally. A missing anchor in a multi-anchor stack raises a `DiffSyntaxException`.
+
+Anchors are advisory hints, exactly as in OpenAI's `applyDiff`. An anchor is **not** required to be unique: the matcher takes the first occurrence at or after the current source cursor and then verifies the hunk context from that position. Repeated anchor text never raises an ambiguity error. The context block decides which region is patched:
+
+~~~diff
+@@         tasks: {
+             title: "TASKS",
++            all: "All",
+             new_task: "New task",
+@@         tasks: {
+             title: "AUFGABEN",
++            all: "Alle",
+             new_task: "Neue Aufgabe",
+~~~
+
+Both sections use the same anchor text. The first section is applied to the region whose context contains `title: "TASKS"`, the second one to the region whose context contains `title: "AUFGABEN"`.
 
 ### Line endings
 
@@ -679,7 +693,6 @@ foreach ($refined as $line) {
     if (null === $line->segments) {
         continue;
     }
-
     foreach ($line->segments as $segment) {
         echo $segment->type . ': ' . $segment->value . PHP_EOL;
     }
@@ -716,7 +729,7 @@ Unicode normalization helps match:
 - non-breaking and narrow spaces.
 
 > [!TIP]
-> If the file contains repeated lines, add more surrounding context and make the anchor unique. An ambiguous single exact anchor may cause a `DiffSyntaxException`. Stacked anchors narrow the search before ambiguity becomes an issue.
+> Anchors only narrow the search; the context block decides where the patch lands. If the file contains repeated fragments, include enough surrounding context to identify the intended region. Stacked anchors narrow the search further before context matching starts. Repeated anchor text is allowed and does not raise an error.
 
 The `*** End of File` marker makes the library search for context closer to the end of the file first, then fall back to normal search.
 
@@ -729,7 +742,7 @@ All custom library exceptions extend `Inilim\V4A\Exception\V4AException`.
 | Exception | When it occurs |
 |---|---|
 | `V4AException` | Base class for all custom library exceptions. |
-| `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, ambiguous exact single anchor, missing required stacked anchor. |
+| `DiffSyntaxException` | Invalid patch syntax, empty section, unknown marker, unmatched context, missing required stacked anchor. |
 | `FileOperationException` | File does not exist, file already exists, missing destination directory, no access to directory, failed to create temporary file, failed to move or delete file, failed multi-file transaction. |
 | `DiffRangeException` | Chunk is out of source bounds or overlaps with an already applied chunk. |
 | `InvalidApplyModeException` | An unknown mode string was passed through the public API. |
@@ -781,6 +794,7 @@ try {
 - `V4A::apply()`, `V4A::applyString()`, `V4A::applyFile()`, and `V4A::applyToFile()` apply one patch to one source. Use `V4A::applyFiles()` for automatic multi-file routing.
 - `*** Update File`, `*** Add File`, and `*** Delete File` route only in the multi-file API; in the single-source API they remain compatibility headers.
 - `*** Move to:` must be associated with an `*** Update File:` section. The canonical position is directly after the header; a preceding marker is accepted for compatibility.
+- Anchors are advisory. The first occurrence at or after the source cursor is used, and the first context block that matches wins. When several regions share identical context, the earliest one is patched. Include distinguishing context lines to target a later region.
 - Single-file operations do not create missing destination directories. Multi-file operations do.
 - Multi-file rollback is best effort and is not a substitute for an OS-level transaction or external locking.
 - In `DELETE` mode, the diff content is ignored.

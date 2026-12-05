@@ -19,11 +19,13 @@ final class Parser
 {
     private const END_FILE = '*** End of File';
     private const MODE_KEEP = 'keep';
+
     private const PREFIX_TO_MODE = [
         '+' => DiffLineType::ADD,
         '-' => DiffLineType::DELETE,
         ' ' => self::MODE_KEEP,
     ];
+
     private const TERMINATORS = [
         '*** End Patch',
         '*** Update File:',
@@ -42,11 +44,9 @@ final class Parser
     public static function normalizeDiffLines(string $diffText): array
     {
         $lines = \preg_split('/\r?\n/', $diffText);
-
         if (false === $lines) {
             return [];
         }
-
         if ([] !== $lines && '' === $lines[\count($lines) - 1]) {
             \array_pop($lines);
         }
@@ -62,11 +62,9 @@ final class Parser
     {
         $state = self::createState($diffLines);
         $outputLines = [];
-
         while (!self::isDone($state, false)) {
             $currentLine = $state->lines[$state->currentIndex] ?? '';
             $state->currentIndex += 1;
-
             if (!\str_starts_with($currentLine, '+')) {
                 throw new DiffSyntaxException(
                     \sprintf(
@@ -76,7 +74,6 @@ final class Parser
                     )
                 );
             }
-
             $outputLines[] = \substr($currentLine, 1);
         }
 
@@ -96,7 +93,6 @@ final class Parser
         while (!self::isDone($state, true)) {
             $sectionStartIndex = $state->currentIndex;
             [$anchors, $anchorCount] = self::readAnchors($state);
-
             if (0 === $anchorCount && 0 !== $sourceOffset) {
                 throw new DiffSyntaxException(
                     \sprintf(
@@ -109,7 +105,6 @@ final class Parser
             }
 
             $requireAnchorMatch = $anchorCount > 1;
-            $checkAmbiguity = $anchorCount <= 1;
             $anchorCursor = $sourceOffset;
             $contextStart = $sourceOffset;
 
@@ -120,10 +115,8 @@ final class Parser
                     $anchorCursor,
                     $state,
                     $requireAnchorMatch,
-                    $anchorIndex > 0,
-                    $checkAmbiguity
+                    $anchorIndex > 0
                 );
-
                 $contextStart = $resolution['index'];
                 $anchorCursor = $resolution['matchedForward']
                     ? $resolution['index'] + 1
@@ -137,7 +130,6 @@ final class Parser
                 $contextStart,
                 $hunkSection->isEndOfFile
             );
-
             if (-1 === $contextMatch->matchedIndex) {
                 $errorLabel = $hunkSection->isEndOfFile ? 'EOF context' : 'context';
                 $diagnostic = self::describeContextMismatch(
@@ -145,7 +137,6 @@ final class Parser
                     $hunkSection->contextLines,
                     $contextStart
                 );
-
                 throw new DiffSyntaxException(
                     \sprintf(
                         'line %d unmatched %s while matching %d context line(s) from source line %d: %s. Added lines are not used for context; check context/deleted line prefixes, BOM/invisible characters, whitespace, typographic differences, and that the full context block exists in order in the source. Patch section starts at line %d.',
@@ -158,9 +149,7 @@ final class Parser
                     )
                 );
             }
-
             $state->fuzzScore += $contextMatch->fuzzScore;
-
             foreach ($hunkSection->diffChunks as $sectionChunk) {
                 $diffChunks[] = new DiffChunk(
                     $sectionChunk->sourceIndex + $contextMatch->matchedIndex,
@@ -168,7 +157,6 @@ final class Parser
                     $sectionChunk->insertedLines
                 );
             }
-
             $sourceOffset = $contextMatch->matchedIndex + \count($hunkSection->contextLines);
             $state->currentIndex = $hunkSection->endIndex;
         }
@@ -179,7 +167,6 @@ final class Parser
     private static function consumePrefix(ParserState $state, string $linePrefix): string
     {
         $currentLine = $state->lines[$state->currentIndex] ?? null;
-
         if (null !== $currentLine && \str_starts_with($currentLine, $linePrefix)) {
             $state->currentIndex += 1;
 
@@ -196,27 +183,21 @@ final class Parser
     {
         $anchors = [];
         $anchorCount = 0;
-
         while (true) {
             $startIndex = $state->currentIndex;
             $anchorText = self::consumePrefix($state, '@@ ');
             $consumed = $state->currentIndex !== $startIndex;
-
             if (!$consumed) {
                 $currentLine = $state->lines[$state->currentIndex] ?? null;
-
                 if ('@@' === $currentLine) {
                     $state->currentIndex += 1;
                     $consumed = true;
                 }
             }
-
             if (!$consumed) {
                 break;
             }
-
             $anchorCount += 1;
-
             if ('' !== Text::trim($anchorText)) {
                 $anchors[] = $anchorText;
             }
@@ -267,11 +248,9 @@ final class Parser
         $contextCount = \count($contextLines);
         $sourceLineCount = \count($sourceLines);
         $strategies = Matcher::contextStrategies();
-
         for ($contextIndex = 0; $contextIndex < $contextCount; $contextIndex += 1) {
             $sourceIndex = $startIndex + $contextIndex;
             $expected = $contextLines[$contextIndex];
-
             if ($sourceIndex >= $sourceLineCount) {
                 return \sprintf(
                     'first unavailable context line is %d of %d at source line %d, but source has only %d line(s); expected %s',
@@ -282,19 +261,15 @@ final class Parser
                     Text::describeLineForError($expected)
                 );
             }
-
             $found = $sourceLines[$sourceIndex];
             $matched = false;
-
             foreach ($strategies as $strategy) {
                 $mapFn = $strategy->mapFn;
-
                 if ($mapFn($found) === $mapFn($expected)) {
                     $matched = true;
                     break;
                 }
             }
-
             if (!$matched) {
                 return self::formatContextMismatch(
                     $contextIndex,
@@ -319,7 +294,6 @@ final class Parser
         $expectedLength = \strlen($expected);
         $foundLength = \strlen($found);
         $sharedLength = \min($expectedLength, $foundLength);
-
         for ($byteIndex = 0; $byteIndex < $sharedLength; $byteIndex += 1) {
             if ($expected[$byteIndex] !== $found[$byteIndex]) {
                 return $byteIndex;
@@ -369,11 +343,9 @@ final class Parser
 
         while ($lineIndex < $lineCount) {
             $rawLine = $lines[$lineIndex];
-
             if (self::isSectionBoundary($rawLine) || '***' === $rawLine) {
                 break;
             }
-
             if (\str_starts_with($rawLine, '***')) {
                 throw new DiffSyntaxException(
                     \sprintf(
@@ -383,13 +355,11 @@ final class Parser
                     )
                 );
             }
-
             $lineIndex += 1;
             $lastMode = $lineMode;
             $normalizedLine = '' === $rawLine ? ' ' : $rawLine;
             $prefix = $normalizedLine[0] ?? '';
             $resolvedMode = self::PREFIX_TO_MODE[$prefix] ?? null;
-
             if (null === $resolvedMode) {
                 throw new DiffSyntaxException(
                     \sprintf(
@@ -399,10 +369,8 @@ final class Parser
                     )
                 );
             }
-
             $lineMode = $resolvedMode;
             $unprefixedLine = \substr($normalizedLine, 1);
-
             if (self::MODE_KEEP === $lineMode && self::MODE_KEEP !== $lastMode) {
                 if ([] !== $deletedLines || [] !== $insertedLines) {
                     $diffChunks[] = new DiffChunk(
@@ -414,7 +382,6 @@ final class Parser
                     $insertedLines = [];
                 }
             }
-
             if (DiffLineType::DELETE === $lineMode) {
                 $deletedLines[] = $unprefixedLine;
                 $contextLines[] = $unprefixedLine;
@@ -432,14 +399,11 @@ final class Parser
                 $insertedLines
             );
         }
-
         if ($lineIndex < $lineCount && self::END_FILE === $lines[$lineIndex]) {
             return new SectionResult($contextLines, $diffChunks, $lineIndex + 1, true);
         }
-
         if ($lineIndex === $startIndex) {
             $line = $lines[$lineIndex] ?? '';
-
             throw new DiffSyntaxException(
                 \sprintf(
                     'line %d empty section: expected hunk content after anchors or at file start but got "%s"',

@@ -65,7 +65,9 @@ The central ideas are:
 - A patch is not applied by line number alone.
 - Source lines are located by anchors and context.
 - An anchor is a readable line that narrows the search region.
+- An anchor is advisory. It is never required to be unique in the source.
 - Context lines verify that the patch is being applied to the intended source region.
+- Context, not the anchor, decides the final match position.
 - Deleted lines are part of context verification.
 - Added lines are never used for context verification.
 - The library normalizes line endings to LF.
@@ -162,7 +164,6 @@ use Inilim\V4A\ApplyMode;
 use Inilim\V4A\V4A;
 
 $source = "Hello, world!\n";
-
 $diff = <<<'DIFF'
 @@ Hello, world!
 -Hello, world!
@@ -222,7 +223,6 @@ foreach ($refined as $line) {
     if (null === $line->segments) {
         continue;
     }
-
     foreach ($line->segments as $segment) {
         echo $segment->type . ': ' . $segment->value . PHP_EOL;
     }
@@ -809,7 +809,8 @@ Rules:
 - Use `@@` and `@@ <text>` exactly. Do not write `@@text`.
 - The first section may omit an anchor.
 - Later sections need an anchor marker or a bare `@@` boundary.
-- A single exact anchor must be unique enough. If an exact anchor occurs more than once, the library raises `DiffSyntaxException` and asks for more context or a stacked anchor.
+- An anchor is advisory and does not have to be unique. The matcher selects the first occurrence at or after the current source cursor and then verifies the hunk context from that position.
+- Repeated anchor text is never an error. There is no anchor ambiguity exception.
 - Anchor matching tries exact matching first, then trimmed matching, then Unicode-normalized matching.
 - If no anchor equality is found, the matcher also supports a prefix fallback for an anchor line.
 - A missing anchor may be tolerated when there is only one anchor marker and the anchor is advisory.
@@ -828,6 +829,21 @@ Stacked anchor example:
 
 The matcher finds the first anchor, then searches for the second anchor after it. The following hunk context is then matched from the final matched anchor position.
 
+Repeated anchor example:
+
+```diff
+@@         tasks: {
+             title: "TASKS",
++            all: "All",
+             new_task: "New task",
+@@         tasks: {
+             title: "AUFGABEN",
++            all: "Alle",
+             new_task: "Neue Aufgabe",
+```
+
+Both sections use the same anchor text. This is valid and matches OpenAI's `applyDiff`. The first section is applied where the context contains `title: "TASKS"`, the second where the context contains `title: "AUFGABEN"`. After a section is applied, the source cursor moves past its context, so the next section searches from that point.
+
 ### 5.5 Context search
 
 Context matching uses the full sequence of context and deleted lines for a section.
@@ -840,7 +856,7 @@ Matching order for context:
 4. Trimming leading and trailing whitespace.
 5. Unicode normalization and typographic character replacement.
 
-The first successful strategy is used.
+The first successful strategy is used. Within one strategy the earliest matching position is used.
 
 Matching order for anchors:
 
@@ -1714,13 +1730,14 @@ Raised for invalid patch syntax or patch resolution problems, including:
 - unknown file header in multi-file routing;
 - missing file path in a file header;
 - invalid anchor requirement;
-- ambiguous exact single anchor;
 - missing required stacked anchor;
 - unmatched context;
 - failed end-of-file context and fallback;
 - move marker misuse in multi-file routing;
 - conflicting move targets;
 - missing move target path.
+
+Repeated anchor text is not an error and never raises this exception.
 
 Example:
 
@@ -1859,15 +1876,30 @@ Anchors are searched with the following practical priority:
 3. Unicode-normalized equality.
 4. Prefix fallback when no full-line anchor match exists.
 
-For a single exact anchor, ambiguity is checked. If multiple exact occurrences exist, the operation raises `DiffSyntaxException`.
+Anchor ambiguity is not checked and is not an error. The first occurrence at or after the source cursor is selected, and the hunk context is then matched forward from that position. This follows OpenAI's `applyDiff`: anchors are advisory hints, context is authoritative.
 
-Use stacked anchors when the anchor line alone is not unique:
+Because context is searched forward from the selected anchor, a section can still be applied to a later occurrence of the anchor when only that later region satisfies the context.
+
+Use stacked anchors when you want to narrow the search region before context matching:
 
 ```diff
 @@ final class Greeter
 @@ public function greet
 -    return 'hi';
 +    return 'hello';
+```
+
+Repeated anchors are also valid and are common in localization or configuration files:
+
+```diff
+@@         tasks: {
+             title: "TASKS",
++            all: "All",
+             new_task: "New task",
+@@         tasks: {
+             title: "AUFGABEN",
++            all: "Alle",
+             new_task: "Neue Aufgabe",
 ```
 
 ### 13.2 Context matching
@@ -1879,15 +1911,16 @@ Context includes:
 
 Added lines do not participate.
 
-The matcher tries exact and increasingly fuzzy strategies. The first matching strategy wins.
+The matcher tries exact and increasingly fuzzy strategies. The first matching strategy wins, and within a strategy the earliest matching position wins.
 
 Implications:
 
 - A patch can apply despite whitespace or typographic differences.
-- A patch can fail if repeated context is ambiguous or absent.
+- A patch can fail if the context block is absent.
+- Repeated context is resolved by taking the earliest match, not by raising an error.
 - Fuzzy matching does not replace business-level validation.
-- If the same source fragment occurs multiple times, include enough surrounding context.
-- Use a unique anchor and several context lines for reliable edits in large files.
+- If the same source fragment occurs multiple times, include enough surrounding context to distinguish the intended region.
+- Use a distinctive anchor and several context lines for reliable edits in large files.
 
 ### 13.3 End-of-file matching
 
@@ -1973,55 +2006,38 @@ Do not use this library when exact byte-level CRLF preservation is required.
 - Multi-file rollback is best effort.
 - Dry-run does not execute commit-time filesystem operations.
 - `extractFiles()` parses routing only and does not validate hunk application.
+- Anchors are advisory; when several regions share identical context, the earliest one is patched.
 
 ## 15. Practical patch authoring guide
 
 When writing patches for this library:
 
 1. Choose the correct API.
-   - Use `V4A::apply()` for a single string.
-   - Use `V4A::applyFile()` for a single file.
-   - Use `V4A::applyFiles()` for routed multi-file patches.
-   - Use `V4A::extractFiles()` to inspect affected paths without touching the filesystem.
-
+- Use `V4A::apply()` for a single string.
+- Use `V4A::applyFile()` for a single file.
+- Use `V4A::applyFiles()` for routed multi-file patches.
+- Use `V4A::extractFiles()` to inspect affected paths without touching the filesystem.
 2. Choose the correct mode.
-   - Use `UPDATE` to modify existing text.
-   - Use `CREATE` to build a new file from `+` lines.
-   - Use `DELETE` to remove an entire file.
-   - Use `MOVE` with the file API to move a file, optionally with changes.
-
+- Use `UPDATE` to modify existing text.
+- Use `CREATE` to build a new file from `+` lines.
+- Use `DELETE` to remove an entire file.
+- Use `MOVE` with the file API to move a file, optionally with changes.
 3. Prefer multi-file headers for multi-file work.
-
-4. Use a unique anchor when possible.
-
+4. Prefer a distinctive anchor, but uniqueness is not required.
 5. Add enough context lines for correctness.
-
 6. Include deleted lines with `-`.
-
 7. Include added lines with `+`.
-
 8. Include unchanged context lines with a leading space.
-
 9. For an empty context line, use a line containing one space or a raw empty line in update mode.
-
 10. For an empty added line, use `+`.
-
 11. For an empty deleted line, use `-`.
-
 12. For create mode, every content line must start with `+`.
-
 13. Do not place raw empty lines inside an add-file body except as ignored trailing separators.
-
 14. Use `*** Move to:` directly after `*** Update File:` when possible.
-
-15. If the source contains repeated fragments, strengthen the anchor stack and context.
-
+15. If the source contains repeated fragments, make the context block distinctive and optionally strengthen the anchor stack.
 16. Use `*** End of File` only when the edit targets the end of the file.
-
 17. Preview with `previewFile()` or `previewFiles()` before committing when changes matter.
-
 18. Remember that line endings are normalized to LF.
-
 19. Use `extractFiles()` for a filesystem-free list of affected paths before applying or previewing a patch.
 
 ## 16. Complete examples
@@ -2039,7 +2055,6 @@ use Inilim\V4A\ApplyMode;
 use Inilim\V4A\V4A;
 
 $source = "class Greeter\n{\n    public function greet(): string\n    {\n        return 'hi';\n    }\n}\n";
-
 $diff = <<<'DIFF'
 @@ class Greeter
 -class Greeter
@@ -2284,16 +2299,42 @@ $refined = V4A::refine($result->diff);
 
 foreach ($refined as $line) {
     echo $line->type . ': ' . $line->value . PHP_EOL;
-
     if (null === $line->segments) {
         continue;
     }
-
     foreach ($line->segments as $segment) {
         echo '  ' . $segment->type . ': ' . $segment->value . PHP_EOL;
     }
 }
 ```
+
+### 16.10 Repeated anchors in a localization file
+
+```php
+<?php
+
+declare(strict_types=1);
+
+require __DIR__ . '/vendor/autoload.php';
+
+use Inilim\V4A\V4A;
+
+$source = "const resources = {\n    en: {\n        tasks: {\n            title: \"TASKS\",\n        }\n    },\n    de: {\n        tasks: {\n            title: \"AUFGABEN\",\n        }\n    }\n};\n";
+$diff = <<<'DIFF'
+@@         tasks: {
+             title: "TASKS",
++            all: "All",
+@@         tasks: {
+             title: "AUFGABEN",
++            all: "Alle",
+DIFF;
+
+$result = V4A::apply($source, $diff);
+
+echo $result->text;
+```
+
+Both sections use the same anchor text. Each section is placed by its own context, and no ambiguity error is raised.
 
 ## 17. Quick reference
 
@@ -2400,10 +2441,10 @@ Hunk markers:
 Line prefixes:
 
 ```text
- space  context
+space  context
 -       delete
 +       add
- empty   empty context in update mode
+empty   empty context in update mode
 ```
 
 Service line accepted and ignored:
@@ -2434,7 +2475,9 @@ Service line accepted and ignored:
 - No file locking is provided.
 - Line endings normalize to LF.
 - Fuzzy matching is available but requires sufficient context for correctness.
-- Exact single anchors must be unique enough.
+- Anchors are advisory and may repeat; the first occurrence at or after the cursor is used.
+- There is no anchor ambiguity exception.
+- Context matching decides the final position; the earliest matching context block wins.
 - Stacked anchors narrow the search.
 - `*** End of File` prioritizes matching near the end.
 - `written` and `deleted` describe planned operations in dry-run.
@@ -2451,62 +2494,47 @@ Service line accepted and ignored:
 When an LLM agent uses this library, it should follow these rules.
 
 1. For one existing string, use UPDATE with a raw hunk.
-
 2. For one existing file, use `applyFile(..., ApplyMode::UPDATE)`.
-
 3. For a new file, use CREATE.
-   - Every line must start with `+`.
-   - Empty lines must be represented by `+`.
-
+- Every line must start with `+`.
+- Empty lines must be represented by `+`.
 4. For deleting an entire file, use DELETE.
-   - The diff can be empty.
-
+- The diff can be empty.
 5. For moving a file, use the file API with MOVE.
-   - Provide `$targetPath`.
-   - Or include a `*** Move to:` line.
-
+- Provide `$targetPath`.
+- Or include a `*** Move to:` line.
 6. For multiple files, use `applyFiles()`.
-
 7. To inspect affected files without requiring a filesystem, use `extractFiles()`.
-
 8. In a multi-file patch, use these headers:
-   - `*** Add File: path`
-   - `*** Delete File: path`
-   - `*** Update File: path`
-   - `*** Move to: path`
-
+- `*** Add File: path`
+- `*** Delete File: path`
+- `*** Update File: path`
+- `*** Move to: path`
 9. Keep `*** Move to:` directly after `*** Update File:` whenever possible.
-
 10. Use `*** Begin Patch` and `*** End Patch` for multi-file readability when useful.
-
-11. Include a unique anchor and enough context for repeated source lines.
-
+11. Include a distinctive anchor and enough context for repeated source lines.
 12. Do not use traditional unified diff hunk headers with numeric ranges. This library uses `@@` and optional anchor text.
-
 13. Do not depend on CRLF preservation.
-
 14. Validate with dry-run before applying high-impact changes.
-
 15. Check returned flags:
-    - `written`;
-    - `deleted`;
-    - `targetPath`;
-    - `dryRun`.
-
+- `written`;
+- `deleted`;
+- `targetPath`;
+- `dryRun`.
 16. Inspect structured diffs with `$result->diff` or `$result->toArray()`.
-
 17. Catch `DiffSyntaxException` for patch problems, `FileOperationException` for filesystem problems, and `V4AException` for any library-specific failure.
-
-18. Do not rely on ambiguous exact anchors.
-    - Add more context.
-    - Add a stacked anchor.
-    - Use the end-of-file marker for end-of-file edits.
-
+18. Make the context block distinctive when the file repeats fragments.
+- Add more context lines.
+- Add a stacked anchor to narrow the search region.
+- Use the end-of-file marker for end-of-file edits.
+- Repeated anchor text is allowed and does not raise an error.
 19. Do not expect the library to infer business rules or validate code semantics.
 
 ## 20. Compatibility note
 
-The library is designed to be close to OpenAI V4A-style patches for headerless hunks, create mode, stacked anchors, and `*** End of File` markers.
+The library is designed to be close to OpenAI V4A-style patches for headerless hunks, create mode, advisory non-unique anchors, stacked anchors, and `*** End of File` markers.
+
+Anchor resolution follows the reference implementation: the first anchor occurrence at or after the current source cursor is used, and the hunk context validates the position. Repeated anchor text is accepted.
 
 Known intentional divergence:
 

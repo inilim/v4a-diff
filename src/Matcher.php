@@ -113,8 +113,7 @@ final class Matcher
         int $sourceOffset,
         ParserState $state,
         bool $requireMatch = false,
-        bool $forceForwardSearch = false,
-        bool $checkAmbiguity = true
+        bool $forceForwardSearch = false
     ): array {
         $strategies = self::anchorStrategies();
         $sourceLineCount = \count($sourceLines);
@@ -144,27 +143,6 @@ final class Matcher
             $anchorIndex = self::searchLines($sourceLines, $anchorText, $sourceOffset, $mapFn);
 
             if (-1 !== $anchorIndex) {
-                if ($checkAmbiguity && 0 === $strategy->fuzzScore) {
-                    $secondIndex = self::searchLines(
-                        $sourceLines,
-                        $anchorText,
-                        $anchorIndex + 1,
-                        $mapFn
-                    );
-
-                    if (-1 !== $secondIndex) {
-                        throw new DiffSyntaxException(
-                            \sprintf(
-                                'ambiguous anchor "%s" matches multiple source lines (%d and %d) from search start line %d; add surrounding context lines or stacked anchors to make it unique',
-                                $anchorText,
-                                $anchorIndex + 1,
-                                $secondIndex + 1,
-                                $sourceOffset + 1
-                            )
-                        );
-                    }
-                }
-
                 $state->fuzzScore += $strategy->fuzzScore;
 
                 return ['index' => $anchorIndex, 'matchedForward' => true];
