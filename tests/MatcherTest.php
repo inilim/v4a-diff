@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace Inilim\Test;
 
-use Inilim\V4A\Exception\DiffSyntaxException;
 use Inilim\V4A\Matcher;
 use Inilim\V4A\Types\ParserState;
 use Inilim\Test\Support\V4ATestCase;
@@ -288,15 +287,14 @@ final class MatcherTest extends V4ATestCase
         $this->assertSame(2, $anchorIndex);
     }
 
-    public function testResolveAnchorThrowsOnAmbiguousExactAnchor(): void
+    public function testResolveAnchorUsesFirstOfRepeatedExactAnchor(): void
     {
         $state = $this->makeState();
 
-        $this->assertThrows(
-            DiffSyntaxException::class,
-            static fn() => Matcher::resolveAnchor('dup', ['dup', 'x', 'dup'], 0, $state),
-            'ambiguous anchor'
-        );
+        $anchorIndex = Matcher::resolveAnchor('dup', ['dup', 'x', 'dup'], 0, $state);
+
+        $this->assertSame(0, $anchorIndex);
+        $this->assertSame(0, $state->fuzzScore);
     }
 
     public function testResolveAnchorTrimFuzzMatchesAnchorWithWhitespace(): void

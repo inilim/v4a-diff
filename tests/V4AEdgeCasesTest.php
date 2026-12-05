@@ -132,15 +132,16 @@ final class V4AEdgeCasesTest extends V4ATestCase
         }
     }
 
-    public function testAmbiguousAnchorThrows(): void
+    public function testRepeatedAnchorWithoutDistinctiveContextEditsFirstOccurrence(): void
     {
         $source = "const tips = x()\ndoA()\nconst tips = x()\ndoB()";
         $diff = "@@ const tips = x()\n-const tips = x()\n+const tips = x().sort()";
 
-        $this->assertThrows(
-            DiffSyntaxException::class,
-            static fn() => V4A::apply($source, $diff),
-            'ambiguous anchor'
+        $result = V4A::apply($source, $diff);
+
+        $this->assertSame(
+            "const tips = x().sort()\ndoA()\nconst tips = x()\ndoB()",
+            $result->text
         );
     }
 
