@@ -23,16 +23,15 @@ use Symfony\Component\Filesystem\Path;
  */
 final class MultiFilePatcher
 {
-    private const ADD_FILE_PREFIX = '*** Add File:';
-    private const BEGIN_PATCH = '*** Begin Patch';
-    private const DELETE_FILE_PREFIX = '*** Delete File:';
-    private const END_PATCH = '*** End Patch';
-    private const MOVE_TO_PREFIX = '*** Move to:';
-    private const UPDATE_FILE_PREFIX = '*** Update File:';
+    private const
+        ADD_FILE_PREFIX = '*** Add File:',
+        BEGIN_PATCH = '*** Begin Patch',
+        DELETE_FILE_PREFIX = '*** Delete File:',
+        END_PATCH = '*** End Patch',
+        MOVE_TO_PREFIX = '*** Move to:',
+        UPDATE_FILE_PREFIX = '*** Update File:';
 
-    private function __construct()
-    {
-    }
+    private function __construct() {}
 
     /**
      * @return list<string>
@@ -45,15 +44,15 @@ final class MultiFilePatcher
 
         foreach ($operations as $operation) {
             $path = $operation['path'];
-            $files[$path] = $path;
+            $files[$path] = null;
             $targetPath = $operation['targetPath'];
 
             if (null !== $targetPath) {
-                $files[$targetPath] = $targetPath;
+                $files[$targetPath] = null;
             }
         }
 
-        return \array_values($files);
+        return \array_keys($files);
     }
 
     public static function apply(
