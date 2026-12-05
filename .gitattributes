@@ -4,3 +4,4 @@
 /phpunit.xml export-ignore
 /phpstan.neon export-ignore
 /readme.md export-ignore
+/V4A_SPECIFICATION.md export-ignore
